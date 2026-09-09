@@ -1,0 +1,814 @@
+#!/usr/bin/env bash
+#
+# sastkit — a containerised SAST/SCA toolkit. Runs on macOS and Linux; the host
+# needs nothing but bash, Docker and coreutils.
+#
+# Everything that inspects code runs inside a container. The repository under
+# test is mounted read-only at /src, and the only writable mount any container
+# gets is a results directory that lives outside it. No host toolchain, no
+# scanner installed locally, nothing else exposed.
+#
+set -uo pipefail
+
+SK_VERSION="1.0.0"
+
+# The installation directory, derived from this script's own location so a clone
+# works wherever it lands. Resolved through symlinks first, because putting
+# `sastkit` on PATH with `ln -s` is the documented way to install it and
+# BASH_SOURCE would otherwise point at the symlink's directory, not the checkout.
+sk_self="${BASH_SOURCE[0]}"
+while [ -L "$sk_self" ]; do
+  sk_link="$(readlink "$sk_self")"
+  case "$sk_link" in
+    /*) sk_self="$sk_link" ;;
+    *)  sk_self="$(dirname "$sk_self")/$sk_link" ;;
+  esac
+done
+SK_ROOT="$(cd "$(dirname "$sk_self")/.." && pwd -P)"
+unset sk_self sk_link
+export SK_ROOT SK_VERSION
+
+# shellcheck source=../lib/common.sh
+. "$SK_ROOT/lib/common.sh"
+# shellcheck source=../lib/detect.sh
+. "$SK_ROOT/lib/detect.sh"
+
+# Must happen before any config file is sourced — see sk_load_config.
+sk_capture_env_overrides
+trap sk_cleanup_env_overrides EXIT
+
+usage() {
+  cat >&2 <<EOF
+${C_BOLD}sastkit${C_RESET} $SK_VERSION — containerised SAST / SCA toolkit
+
+${C_BOLD}USAGE${C_RESET}
+  sastkit <command> [options]
+
+${C_BOLD}COMMANDS${C_RESET}
+  scan <repo>        Run the toolkit against a repository
+  report <target>    Re-aggregate an existing scan, given the repository,
+                     its results directory, or just its name
+  build              Build the locally-built images (bandit/njsscan/checkov, gosec,
+                     brakeman, aggregator)
+  pull               Pull the upstream tool images
+  update             build + pull, then refresh the vulnerability databases
+  list               Show every tool, its category and what gates it
+  doctor             Check the host prerequisites
+  selftest           Scan the bundled vulnerable sample and assert that every
+                     tool and category actually contributes findings
+  pin                Pin every image to a digest, for reproducible scans
+  unpin              Drop the pins and float back to config/images.tags
+  clean [repo]       Remove cache volumes, and a repo's results if given
+  path <repo>        Print where a repo's results are (or would be) written
+  version            Print the version
+
+${C_BOLD}SCAN OPTIONS${C_RESET}
+  -o, --only <ids>       Run only these tools (comma or space separated)
+  -x, --skip <ids>       Skip these tools
+  -j, --parallel <n>     Concurrent tool containers (default $SK_PARALLEL)
+  -f, --fail-on <sev>    Exit 2 if a finding at/above this level survives
+                         (none|info|low|medium|high|critical)
+  -c, --min-confidence <n>  Suppress single-source findings below this score
+      --offline          No container gets network; use cached databases only
+      --all-tools        Run every tool regardless of detected stack
+      --timeout <sec>    Per-tool wall-clock limit (default $SK_TOOL_TIMEOUT)
+      --platform <p>     Force a platform, e.g. linux/amd64
+      --no-report        Leave raw output only, skip aggregation
+      --debug            Print every docker command
+
+${C_BOLD}EXAMPLES${C_RESET}
+  sastkit build && sastkit scan ~/code/api
+  sastkit scan . --only semgrep,trivy,gitleaks
+  sastkit scan . --fail-on high --min-confidence 45
+  sastkit scan . --offline
+
+The repository under test is read-only throughout — no container and no host
+step writes inside it. Results are centralised instead, one directory per
+repository under $(sk_reports_root):
+
+  $(sk_reports_root)/<repository-name>/
+    report.html  report-printable.html  summary.md  findings.json
+    sastkit.sarif  raw/
+
+Relocate the tree with SK_REPORTS_DIR (absolute, or relative to $SK_ROOT).
+EOF
+}
+
+# ---------------------------------------------------------------------------
+# tool registry
+# ---------------------------------------------------------------------------
+sk_tool_files() {
+  find "$SK_ROOT/tools" -name '[0-9]*.sh' -type f 2>/dev/null | sort
+}
+
+# Load one tool's metadata into the current shell. Every field is reset first so
+# a file that omits one cannot inherit the previous tool's value.
+# shellcheck disable=SC2034  # every tool_* field is read back after sourcing
+sk_load_tool_meta() {
+  tool_id=""; tool_name=""; tool_category=""; tool_image=""
+  tool_langs="any"; tool_net=0; tool_precision=60; tool_desc=""
+  unset -f tool_run 2>/dev/null
+  # shellcheck source=/dev/null
+  . "$1"
+}
+
+# Should this tool run against the detected stack?
+sk_tool_applies() {
+  local langs="$1"
+  [ "$tool_langs" = "any" ] && return 0
+  [ "${SK_AUTODETECT:-1}" != "1" ] && return 0
+  local l
+  for l in $tool_langs; do
+    sk_contains "$l" "$langs" && return 0
+  done
+  return 1
+}
+
+cmd_list() {
+  sk_load_config ""
+  printf '%s%-12s %-9s %-11s %s%s\n' "$C_BOLD" "ID" "CATEGORY" "APPLIES TO" "DESCRIPTION" "$C_RESET"
+  local f
+  for f in $(sk_tool_files); do
+    sk_load_tool_meta "$f"
+    printf '%-12s %-9s %-11s %s\n' \
+      "$tool_id" "$tool_category" \
+      "$(printf '%s' "$tool_langs" | cut -c1-11)" "$tool_desc"
+  done
+}
+
+# ---------------------------------------------------------------------------
+# images
+# ---------------------------------------------------------------------------
+cmd_build() {
+  sk_load_config ""
+  sk_require_docker
+  info "Building local images"
+
+  local plat=()
+  [ -n "${SK_PLATFORM:-}" ] && plat=(--platform "$SK_PLATFORM")
+
+  local pair name dockerfile ctx failed=""
+  for pair in "python:$IMG_PYTHON" "go:$IMG_GO" "ruby:$IMG_RUBY" "report:$IMG_REPORT"; do
+    name="${pair%%:*}"
+    local image="${pair#*:}"
+    # The aggregator's Dockerfile lives beside aggregate.py, because the two
+    # are one shared artefact: both files are identical in sastkit and dastkit.
+    if [ "$name" = "report" ]; then
+      dockerfile="$SK_ROOT/report/Dockerfile"
+    else
+      dockerfile="$SK_ROOT/docker/Dockerfile.$name"
+    fi
+
+    # The aggregator image needs report/ as its build context so aggregate.py
+    # can be COPYied in; the rest need no context at all.
+    if [ "$name" = "report" ]; then ctx="$SK_ROOT/report"; else ctx="$SK_ROOT/docker"; fi
+
+    step "building $image"
+    # One image failing must not cost the other three — the tools whose images
+    # did build are still worth having.
+    if docker build "${plat[@]+"${plat[@]}"}" -t "$image" -f "$dockerfile" "$ctx" \
+         >"${TMPDIR:-/tmp}/sastkit-build-$name.log" 2>&1; then
+      ok "$image"
+    else
+      err "failed to build $image — see ${TMPDIR:-/tmp}/sastkit-build-$name.log"
+      tail -5 "${TMPDIR:-/tmp}/sastkit-build-$name.log" >&2
+      failed="$failed $name"
+    fi
+  done
+
+  if [ -n "$failed" ]; then
+    warn "these images did not build:$failed"
+    warn "their tools will be skipped; everything else still works"
+    # The aggregator is the one image nothing else can compensate for.
+    sk_contains report "$failed" && return 1
+    return 0
+  fi
+  ok "local images ready"
+}
+
+cmd_pull() {
+  sk_load_config ""
+  sk_require_docker
+  info "Pulling upstream images"
+  local v img failed=0
+  for v in $SK_UPSTREAM_IMAGES; do
+    eval "img=\$$v"
+    if sk_pull_image "$img"; then ok "$img"; else warn "could not pull $img"; failed=1; fi
+  done
+  [ "$failed" = "1" ] && warn "some images are unavailable; those tools will be skipped"
+  return 0
+}
+
+cmd_update() {
+  cmd_pull
+  cmd_build || return 1
+  info "Refreshing vulnerability databases"
+  local tc gc
+  tc="$(sk_cache_volume trivy)"; gc="$(sk_cache_volume grype)"
+  docker run --rm -v "$tc:/cache" "$IMG_TRIVY" --cache-dir /cache image --download-db-only >/dev/null 2>&1 \
+    && ok "trivy database" || warn "trivy database refresh failed"
+  # No --entrypoint override: the image's binary lives at /grype and is not on
+  # PATH, so naming it as an entrypoint fails before the container even starts.
+  docker run --rm -e GRYPE_DB_CACHE_DIR=/cache -v "$gc:/cache" "$IMG_GRYPE" db update >/dev/null 2>&1 \
+    && ok "grype database" || warn "grype database refresh failed"
+}
+
+# Every image variable, in the order they should appear in a lock file.
+SK_UPSTREAM_IMAGES="IMG_SEMGREP IMG_BEARER IMG_TRIVY IMG_GRYPE IMG_SYFT IMG_OSV \
+                    IMG_GITLEAKS IMG_TRUFFLEHOG IMG_HADOLINT IMG_BUSYBOX"
+
+# Resolve a tag to its immutable digest reference.
+#
+# `docker buildx imagetools inspect` reads the registry manifest without pulling
+# the layers, which turns `pin` from an 8GB download into a few HTTP requests.
+# Not every Docker install has buildx, so a local inspect is the fallback — that
+# one needs the image present, hence the pull.
+sk_resolve_digest() {
+  local img="$1" repo="${1%%:*}" digest=""
+
+  digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$img" 2>/dev/null)"
+  if [ -n "$digest" ]; then
+    printf '%s@%s' "$repo" "$digest"
+    return 0
+  fi
+
+  sk_pull_image "$img" >/dev/null 2>&1
+  digest="$(docker image inspect "$img" --format '{{index .RepoDigests 0}}' 2>/dev/null)"
+  [ -n "$digest" ] && printf '%s' "$digest"
+}
+
+cmd_pin() {
+  sk_load_config ""
+  sk_require_docker
+  info "Resolving image digests"
+  local out="$SK_ROOT/config/images.lock"
+  local tmp="$out.tmp"
+  local v img pinned failed=0
+  {
+    printf '# Digest pins, generated by `sastkit pin` on %s.\n' "$(date -u '+%Y-%m-%d')"
+    printf '# shellcheck shell=bash disable=SC2034\n#\n'
+    printf '# Loaded on top of config/images.tags, which stays the place to bump a\n'
+    printf '# version. Delete this file, or run `sastkit unpin`, to float again.\n\n'
+    for v in $SK_UPSTREAM_IMAGES; do
+      eval "img=\$$v"
+      pinned="$(sk_resolve_digest "$img")"
+      if [ -n "$pinned" ]; then
+        printf '%s="%s"\n' "$v" "$pinned"
+        step "$v -> $pinned"
+      else
+        printf '# %s could not be resolved; floats as %s\n' "$v" "$img"
+        warn "$v: no digest available — left floating as $img"
+        failed=1
+      fi
+    done
+  } > "$tmp" && mv "$tmp" "$out"
+  # Locally built images have no registry digest to pin to; they are reproduced
+  # by their Dockerfile, which is versioned here anyway.
+  ok "wrote $out"
+  [ "$failed" = "1" ] && warn "some images are unpinned — scans are not fully reproducible"
+  return 0
+}
+
+cmd_unpin() {
+  local lock="$SK_ROOT/config/images.lock"
+  if [ -f "$lock" ]; then
+    rm -f "$lock" && ok "removed $lock — images float to the tags in config/images.tags"
+  else
+    step "not pinned; already floating"
+  fi
+}
+
+cmd_doctor() {
+  sk_load_config ""
+  info "Host checks"
+
+  if command -v docker >/dev/null 2>&1; then
+    ok "docker $(docker --version | awk '{print $3}' | tr -d ,)"
+  else
+    err "docker not found"; return 1
+  fi
+
+  if docker info >/dev/null 2>&1; then ok "docker daemon reachable"
+  else err "docker daemon unreachable"; return 1; fi
+
+  ok "host: $(uname -s) $(uname -m)"
+
+  local arch; arch="$(docker info --format '{{.Architecture}}' 2>/dev/null)"
+  ok "engine architecture: $arch"
+  case "$arch" in
+    aarch64|arm64)
+      step "a few upstream images are published amd64-only; sastkit skips what is"
+      step "unavailable, or use --platform linux/amd64 to run them under emulation" ;;
+  esac
+
+  if [ -n "$(sk_stat_format)" ]; then
+    ok "stat available — selftest can verify repository immutability"
+  else
+    warn "no usable stat(1) — selftest cannot verify repository immutability"
+  fi
+
+  local avail; avail="$(sk_free_gb "$HOME")"
+  if [ -n "$avail" ] && [ "$avail" -lt 10 ] 2>/dev/null; then
+    warn "only ${avail}GB free — the image set needs roughly 8GB"
+  else
+    ok "disk space: ${avail:-?}GB free"
+  fi
+
+  info "Images"
+  local lock="$SK_ROOT/config/images.lock"
+  if [ -f "$lock" ]; then
+    local pinned_on
+    pinned_on="$(sed -n 's/^# Digest pins, generated by .* on \(.*\)\./\1/p' "$lock" | head -1)"
+    ok "digest-pinned${pinned_on:+ on $pinned_on} — scans are reproducible"
+    # Pinned images are frozen tool *binaries*. Advisory databases still refresh
+    # into the cache volumes, so this is about rule sets and detectors going
+    # stale, not about missing CVEs.
+    step "run: sastkit pin   to move to current images, or: sastkit unpin   to float"
+  else
+    ok "images float to the tags in config/images.tags"
+    step "run: sastkit pin   to freeze them for reproducible scans"
+  fi
+
+  local f missing=0
+  for f in $(sk_tool_files); do
+    sk_load_tool_meta "$f"
+    if sk_image_present "$tool_image"; then
+      ok "$tool_id ($tool_image)"
+    else
+      warn "$tool_id — $tool_image not present locally"
+      missing=1
+    fi
+  done
+  sk_image_present "$IMG_REPORT" && ok "aggregator ($IMG_REPORT)" \
+    || { warn "aggregator image missing"; missing=1; }
+
+  [ "$missing" = "1" ] && info "run: sastkit update"
+  return 0
+}
+
+cmd_clean() {
+  sk_load_config ""
+  sk_require_docker
+  info "Removing cache volumes"
+  local v
+  for v in $(docker volume ls -q --filter 'name=sastkit-cache-' 2>/dev/null); do
+    docker volume rm "$v" >/dev/null 2>&1 && ok "$v"
+  done
+  if [ -n "${1:-}" ]; then
+    SK_REPO="$(sk_abspath "$1")" || return 1
+    local results; results="$(sk_resolve_intended "$(sk_results_dir_for "$SK_REPO")")"
+    # Never let a delete reach into the repository, whatever SK_REPORTS_DIR says.
+    sk_assert_outside_repo "$results" "the results directory"
+    if [ -d "$results" ]; then
+      rm -rf "${results:?}" && ok "removed $results"
+    else
+      step "no results at $results"
+    fi
+  fi
+}
+
+cmd_path() {
+  local repo_arg="${1:-}"
+  [ -n "$repo_arg" ] || die "usage: sastkit path <repo>"
+  sk_load_config ""
+  local repo; repo="$(sk_abspath "$repo_arg")" || return 1
+  printf '%s\n' "$(sk_results_dir_for "$repo")"
+}
+
+# ---------------------------------------------------------------------------
+# scan
+# ---------------------------------------------------------------------------
+run_one_tool() {
+  local file="$1"
+  ( # subshell: a tool's variables and any `export` it does stay contained
+    set +e
+    sk_load_tool_meta "$file"
+    SK_CN="sastkit-$SK_RUN_ID-$tool_id"
+    export SK_CN
+    local started ended rc status
+    started="$(date +%s)"
+
+    sk_timeout "$SK_TOOL_TIMEOUT" "$SK_CN" tool_run \
+      >"$SK_RAW/.$tool_id.log" 2>&1
+    rc=$?
+
+    ended="$(date +%s)"
+    docker rm -f "$SK_CN" >/dev/null 2>&1
+
+    # A scanner exiting non-zero usually means "findings were present", not
+    # "the run failed". Treat missing output as the real failure signal.
+    if [ "$rc" -eq 0 ]; then
+      status="ok"
+    elif [ "$rc" -ge 124 ]; then
+      status="timeout"
+    elif ls "$SK_RAW/$tool_id".* >/dev/null 2>&1; then
+      status="ok"
+    else
+      status="failed"
+    fi
+
+    printf '%s\t%s\t%s\t%s\n' "$tool_id" "$status" "$((ended - started))" "$rc" \
+      > "$SK_RAW/.status.$tool_id"
+
+    case "$status" in
+      ok)      ok      "$tool_name ($((ended - started))s)" ;;
+      timeout) warn    "$tool_name timed out after ${SK_TOOL_TIMEOUT}s" ;;
+      *)       err     "$tool_name failed (exit $rc) — see raw/.$tool_id.log" ;;
+    esac
+  )
+}
+
+cmd_scan() {
+  local repo_arg="" only="" skip="" no_report=0
+  # Flags are collected first and applied *after* the config files load, so that
+  # an explicit flag always outranks both the global and the repo-local config.
+  local cli_parallel="" cli_failon="" cli_minconf="" cli_timeout="" \
+        cli_platform="" cli_offline="" cli_autodetect=""
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -o|--only)            only="$(printf '%s' "$2" | tr ',' ' ')"; shift 2 ;;
+      -x|--skip)            skip="$(printf '%s' "$2" | tr ',' ' ')"; shift 2 ;;
+      -j|--parallel)        cli_parallel="$2"; shift 2 ;;
+      -f|--fail-on)         cli_failon="$2"; shift 2 ;;
+      -c|--min-confidence)  cli_minconf="$2"; shift 2 ;;
+      --timeout)            cli_timeout="$2"; shift 2 ;;
+      --platform)           cli_platform="$2"; shift 2 ;;
+      --offline)            cli_offline=1; shift ;;
+      --all-tools)          cli_autodetect=0; shift ;;
+      --no-report)          no_report=1; shift ;;
+      --debug)              SK_DEBUG=1; shift ;;
+      -h|--help)            usage; return 0 ;;
+      -*)                   die "unknown option: $1" ;;
+      *)                    repo_arg="$1"; shift ;;
+    esac
+  done
+  [ -n "$repo_arg" ] || { usage; return 1; }
+
+  SK_REPO="$(sk_abspath "$repo_arg")" || return 1
+  export SK_REPO
+  sk_load_config "$SK_REPO"
+
+  [ -n "$cli_parallel" ]   && SK_PARALLEL="$cli_parallel"
+  [ -n "$cli_failon" ]     && SK_FAIL_ON="$cli_failon"
+  [ -n "$cli_minconf" ]    && SK_MIN_CONFIDENCE="$cli_minconf"
+  [ -n "$cli_timeout" ]    && SK_TOOL_TIMEOUT="$cli_timeout"
+  [ -n "$cli_platform" ]   && SK_PLATFORM="$cli_platform"
+  [ -n "$cli_offline" ]    && SK_OFFLINE="$cli_offline"
+  [ -n "$cli_autodetect" ] && SK_AUTODETECT="$cli_autodetect"
+
+  case "$SK_FAIL_ON" in
+    none|info|low|medium|high|critical) ;;
+    *) die "--fail-on must be one of: none info low medium high critical" ;;
+  esac
+
+  export SK_PARALLEL SK_TOOL_TIMEOUT SK_PLATFORM SK_OFFLINE SK_AUTODETECT \
+         SK_MEMORY SK_CPUS SK_EXCLUDES SK_DEBUG
+  sk_require_docker
+
+  # Refuse to scan a path that is not a directory we can safely mount, and
+  # refuse the filesystem root outright.
+  [ "$SK_REPO" = "/" ] && die "refusing to scan /"
+
+  # Output is centralised outside the repository. Resolve symlinks and clear the
+  # containment guard *before* creating anything, so a rejected path never gets
+  # as far as a mkdir inside the tree under test.
+  SK_RESULTS="$(sk_resolve_intended "$(sk_results_dir_for "$SK_REPO")")"
+  sk_assert_outside_repo "$SK_RESULTS" "the results directory"
+  mkdir -p "$SK_RESULTS" || die "cannot create $SK_RESULTS"
+
+  SK_RAW="$SK_RESULTS/raw"
+  export SK_RESULTS SK_RAW
+  rm -rf "$SK_RAW"
+  mkdir -p "$SK_RAW" || die "cannot create $SK_RAW"
+
+  # Two repositories can share a basename. Recording which path produced a
+  # results directory means the second scan says so, rather than silently
+  # replacing the first one's report.
+  if [ -f "$SK_RESULTS/.source" ]; then
+    local prev; prev="$(head -1 "$SK_RESULTS/.source" 2>/dev/null)"
+    [ "$prev" = "$SK_REPO" ] || \
+      warn "$SK_RESULTS last held results for $prev — overwriting"
+  fi
+  printf '%s\n' "$SK_REPO" > "$SK_RESULTS/.source"
+
+  SK_RUN_ID="$(date +%s)$$"
+  export SK_RUN_ID
+
+  info "sastkit $SK_VERSION"
+  step "repository: $SK_REPO  (read-only, never written to)"
+  step "results:    $SK_RESULTS  (the only writable mount)"
+
+  sk_detect_stack "$SK_REPO"
+  sk_detect_manifests "$SK_REPO"
+  step "detected:   ${SK_LANGS:-nothing recognised}"
+  [ "$SK_HAS_MANIFEST" = "1" ] || step "no dependency lockfile found — SCA coverage will be thin"
+  [ "$SK_OFFLINE" = "1" ] && warn "offline mode: databases will not refresh"
+
+  # ---- select tools ------------------------------------------------------
+  local selected="" f skipped=""
+  for f in $(sk_tool_files); do
+    sk_load_tool_meta "$f"
+    [ -n "$tool_id" ] || continue
+
+    if [ -n "$only" ]; then
+      sk_contains "$tool_id" "$only" || continue
+    else
+      [ "$SK_ENABLE" != "all" ] && { sk_contains "$tool_id" "$SK_ENABLE" || continue; }
+    fi
+    sk_contains "$tool_id" "$skip $SK_DISABLE" && continue
+
+    if ! sk_tool_applies "$SK_LANGS"; then
+      skipped="$skipped $tool_id"
+      printf '%s\tskipped\t0\t0\n' "$tool_id" > "$SK_RAW/.status.$tool_id"
+      continue
+    fi
+
+    if ! sk_image_present "$tool_image"; then
+      if sk_pull_image "$tool_image"; then
+        :
+      elif [ "${SK_SKIP_MISSING_IMAGES:-1}" = "1" ]; then
+        warn "$tool_id: image $tool_image unavailable — skipping"
+        printf '%s\tno-image\t0\t0\n' "$tool_id" > "$SK_RAW/.status.$tool_id"
+        continue
+      else
+        die "$tool_id: image $tool_image unavailable"
+      fi
+    fi
+
+    selected="$selected $f"
+  done
+
+  [ -n "$skipped" ] && step "not applicable:$skipped"
+  [ -n "$selected" ] || die "no tools selected"
+
+  local count; count="$(printf '%s\n' $selected | wc -l | tr -d ' ')"
+  info "Running $count tools, $SK_PARALLEL at a time"
+
+  # ---- run ---------------------------------------------------------------
+  local start_ts; start_ts="$(date +%s)"
+  # BSD xargs has no --no-run-if-empty, so clean up with an explicit loop.
+  sk_kill_run_containers() {
+    local c
+    for c in $(docker ps -aq --filter "name=sastkit-$SK_RUN_ID-" 2>/dev/null); do
+      docker rm -f "$c" >/dev/null 2>&1
+    done
+  }
+  trap 'err "interrupted — cleaning up containers"; sk_kill_run_containers; exit 130' INT TERM
+
+  for f in $selected; do
+    while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$SK_PARALLEL" ]; do
+      sleep 1
+    done
+    run_one_tool "$f" &
+  done
+  wait
+  trap - INT TERM
+
+  local end_ts; end_ts="$(date +%s)"
+  local duration=$((end_ts - start_ts))
+
+  # ---- manifest ----------------------------------------------------------
+  {
+    printf '{\n'
+    printf '  "version": "%s",\n' "$SK_VERSION"
+    printf '  "repository": "%s",\n' "$(basename "$SK_REPO")"
+    printf '  "repository_path": "%s",\n' "$SK_REPO"
+    printf '  "languages": "%s",\n' "$SK_LANGS"
+    printf '  "duration_seconds": %s,\n' "$duration"
+    printf '  "offline": %s,\n' "$([ "$SK_OFFLINE" = "1" ] && echo true || echo false)"
+    printf '  "tools": [\n'
+    local first=1 sf id st dur rc
+    for sf in "$SK_RAW"/.status.*; do
+      [ -f "$sf" ] || continue
+      IFS=$'\t' read -r id st dur rc < "$sf"
+      [ "$first" = "1" ] || printf ',\n'
+      first=0
+      printf '    {"tool": "%s", "status": "%s", "duration": %s, "exit_code": %s}' \
+        "$id" "$st" "${dur:-0}" "${rc:-0}"
+    done
+    printf '\n  ]\n}\n'
+  } > "$SK_RAW/_manifest.json"
+
+  sk_fix_perms "$SK_RESULTS"
+
+  if [ "$no_report" = "1" ]; then
+    info "Raw output in $SK_RAW (aggregation skipped)"
+    return 0
+  fi
+
+  # ---- aggregate ---------------------------------------------------------
+  info "Aggregating and correlating"
+  if ! sk_image_present "$IMG_REPORT"; then
+    warn "aggregator image missing — building it now"
+    docker build -q -t "$IMG_REPORT" -f "$SK_ROOT/report/Dockerfile" "$SK_ROOT/report" >/dev/null \
+      || die "could not build the aggregator image"
+  fi
+
+  docker run --rm --network none \
+    --security-opt no-new-privileges --cap-drop ALL \
+    -v "$SK_RESULTS:/out:rw" \
+    "$IMG_REPORT" \
+      --results /out \
+      --fail-on "$SK_FAIL_ON" \
+      --min-confidence "$SK_MIN_CONFIDENCE"
+  local agg_rc=$?
+
+  [ "${SK_KEEP_RAW:-1}" = "1" ] || rm -rf "$SK_RAW"
+  sk_fix_perms "$SK_RESULTS"
+
+  info "Reports"
+  step "$SK_RESULTS/report.html            search, sort and filter"
+  step "$SK_RESULTS/report-printable.html  print, or export to PDF"
+  step "$SK_RESULTS/summary.md             for pull requests"
+  step "$SK_RESULTS/findings.json          correlated findings"
+  step "$SK_RESULTS/sastkit.sarif          for code scanning upload"
+  [ -f "$SK_RAW/sbom.cdx.json" ] && step "$SK_RAW/sbom.cdx.json           CycloneDX SBOM"
+  log ""
+  log "  open $SK_RESULTS/report.html"
+
+  if [ "$agg_rc" = "2" ]; then
+    err "gate failed: findings at or above '$SK_FAIL_ON'"
+    return 2
+  fi
+  [ "$agg_rc" != "0" ] && return "$agg_rc"
+  return 0
+}
+
+# A tool that crashes is easy to notice. A tool that exits 0, writes a
+# syntactically valid empty report, and silently contributes nothing is not —
+# and that is the failure mode that quietly erodes coverage over time. This
+# scans the bundled vulnerable sample, where every tool has something it must
+# find, and fails if any of them comes back empty.
+cmd_selftest() {
+  sk_load_config ""
+  sk_require_docker
+
+  local sample="$SK_ROOT/examples/vuln-app"
+  [ -d "$sample" ] || die "sample app missing at $sample"
+
+  info "Self-test: scanning the bundled vulnerable sample"
+  local failures=0
+
+  # Captured either side of the scan so the run has to prove it left the
+  # repository alone, rather than that being assumed from the mount flags.
+  local before after
+  before="$(sk_fingerprint "$sample")"
+  "$SK_ROOT/bin/sastkit" scan "$sample" --all-tools >/dev/null 2>&1
+  after="$(sk_fingerprint "$sample")"
+
+  local findings; findings="$(sk_results_dir_for "$sample")/findings.json"
+  [ -f "$findings" ] || die "self-test produced no findings.json at $findings"
+
+  info "Repository immutability"
+  if [ -z "$before" ]; then
+    warn "could not fingerprint the sample — immutability not verified"
+  elif [ "$before" = "$after" ]; then
+    ok "sample repository unchanged by the scan"
+  else
+    err "the scan modified the repository under test:"
+    diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | head -20 >&2
+    failures=$((failures + 1))
+  fi
+
+  # Tools with nothing to find in this sample are excluded: gosec (no Go),
+  # brakeman (no Rails), syft (inventory, not findings).
+  local expected="semgrep bearer bandit njsscan trivy grype osv gitleaks trufflehog checkov hadolint"
+  local expected_cats="sast sca secrets iac"
+
+  info "Per-tool contribution"
+  local t c n
+  for t in $expected; do
+    n="$(python3 -c "
+import json,sys
+d=json.load(open('$findings'))
+print(sum(1 for f in d['findings'] if '$t' in f['tools']))
+" 2>/dev/null || echo 0)"
+    if [ "${n:-0}" -gt 0 ]; then
+      ok "$t — $n findings"
+    else
+      err "$t — contributed nothing (expected findings in this sample)"
+      failures=$((failures + 1))
+    fi
+  done
+
+  info "Per-category coverage"
+  for c in $expected_cats; do
+    n="$(python3 -c "
+import json
+d=json.load(open('$findings'))
+print(sum(1 for f in d['findings'] if f['category']=='$c'))
+" 2>/dev/null || echo 0)"
+    if [ "${n:-0}" -gt 0 ]; then
+      ok "$c — $n findings"
+    else
+      err "$c — no findings at all"
+      failures=$((failures + 1))
+    fi
+  done
+
+  info "Correlation"
+  local corr
+  corr="$(python3 -c "
+import json
+d=json.load(open('$findings'))
+print(d['summary']['corroborated'])
+" 2>/dev/null || echo 0)"
+  if [ "${corr:-0}" -gt 0 ]; then
+    ok "$corr findings corroborated by 2+ independent tools"
+  else
+    err "nothing was corroborated — correlation is probably broken"
+    failures=$((failures + 1))
+  fi
+
+  if [ "$failures" -gt 0 ]; then
+    err "self-test failed with $failures problem(s)"
+    return 1
+  fi
+  ok "self-test passed"
+  return 0
+}
+
+cmd_report() {
+  local arg="${1:-}"
+  [ -n "$arg" ] || die "usage: sastkit report <repo|results-dir|name>"
+  sk_load_config ""
+
+  # Three things are accepted, in the order a user is most likely to mean them:
+  # the results directory itself, the repository, and — because every scan is
+  # filed under its repository's name — that bare name, so `sastkit report ISMS`
+  # works from anywhere rather than only from the directory ISMS sits in.
+  #
+  # A directory argument is resolved first; a name is only consulted when the
+  # argument names no directory at all, so an existing path never changes
+  # meaning because something under the reports tree shares its name.
+  local target=""
+  if [ -d "$arg" ]; then
+    target="$(sk_abspath "$arg")" || return 1
+  fi
+
+  # A results directory is keyed on raw/_manifest.json, which only a sastkit run
+  # writes: a repository that merely happens to contain a raw/ directory must not
+  # be taken for one, because that directory gets mounted read-write.
+  if [ -f "$target/raw/_manifest.json" ]; then
+    SK_RESULTS="$target"
+  elif [ -n "$target" ]; then
+    SK_REPO="$target"
+    sk_load_config "$SK_REPO"
+    SK_RESULTS="$(sk_resolve_intended "$(sk_results_dir_for "$SK_REPO")")"
+    sk_assert_outside_repo "$SK_RESULTS" "the results directory"
+    [ -d "$SK_RESULTS/raw" ] || die "no scan found at $SK_RESULTS — run: sastkit scan $SK_REPO"
+  else
+    local named=""
+    case "$arg" in
+      */*) ;;   # a path that does not exist, not a name
+      *)   named="$(sk_reports_root)/$(sk_slug "$arg")" ;;
+    esac
+    if [ -n "$named" ] && [ -f "$named/raw/_manifest.json" ]; then
+      SK_RESULTS="$named"
+    elif [ -n "$named" ]; then
+      die "no repository, results directory or scan named '$arg' — looked for $named"
+    else
+      die "not a directory: $arg"
+    fi
+  fi
+  sk_require_docker
+
+  sk_image_present "$IMG_REPORT" || \
+    docker build -q -t "$IMG_REPORT" -f "$SK_ROOT/report/Dockerfile" "$SK_ROOT/report" >/dev/null
+
+  docker run --rm --network none \
+    --security-opt no-new-privileges --cap-drop ALL \
+    -v "$SK_RESULTS:/out:rw" "$IMG_REPORT" \
+    --results /out --fail-on "$SK_FAIL_ON" --min-confidence "$SK_MIN_CONFIDENCE"
+  local rc=$?
+  sk_fix_perms "$SK_RESULTS"
+  ok "rewrote $SK_RESULTS/report.html and report-printable.html"
+  return $rc
+}
+
+# ---------------------------------------------------------------------------
+main() {
+  sk_load_config ""
+  local cmd="${1:-}"
+  [ $# -gt 0 ] && shift
+  case "$cmd" in
+    scan)     cmd_scan "$@" ;;
+    report)   cmd_report "$@" ;;
+    build)    cmd_build ;;
+    pull)     cmd_pull ;;
+    update)   cmd_update ;;
+    list)     cmd_list ;;
+    doctor)   cmd_doctor ;;
+    selftest) cmd_selftest ;;
+    pin)      cmd_pin ;;
+    unpin)    cmd_unpin ;;
+    clean)    cmd_clean "$@" ;;
+    path)     cmd_path "$@" ;;
+    version)  printf 'sastkit %s\n' "$SK_VERSION" ;;
+    ""|-h|--help|help) usage ;;
+    *)        err "unknown command: $cmd"; usage; return 1 ;;
+  esac
+}
+
+main "$@"

@@ -1,0 +1,51 @@
+sastkit
+Copyright 2025 The sastkit contributors
+
+This product is licensed under the Apache License, Version 2.0. See LICENSE.
+
+---------------------------------------------------------------------------
+Third-party scanners
+---------------------------------------------------------------------------
+
+sastkit installs and redistributes none of the following. It pulls each as a
+published container image at run time, invokes it, and reads its output. Each
+remains under its own licence, which travels with its image:
+
+  Semgrep          LGPL-2.1               https://github.com/semgrep/semgrep
+  Bearer           Elastic-2.0            https://github.com/Bearer/bearer
+  Bandit           Apache-2.0             https://github.com/PyCQA/bandit
+  njsscan          LGPL-3.0               https://github.com/ajinabraham/njsscan
+  gosec            Apache-2.0             https://github.com/securego/gosec
+  Brakeman         Brakeman Public Use    https://github.com/presidentbeef/brakeman
+  Trivy            Apache-2.0             https://github.com/aquasecurity/trivy
+  Grype            Apache-2.0             https://github.com/anchore/grype
+  Syft             Apache-2.0             https://github.com/anchore/syft
+  OSV-Scanner      Apache-2.0             https://github.com/google/osv-scanner
+  Gitleaks         MIT                    https://github.com/gitleaks/gitleaks
+  TruffleHog       AGPL-3.0               https://github.com/trufflesecurity/trufflehog
+  Checkov          Apache-2.0             https://github.com/bridgecrewio/checkov
+  hadolint         GPL-3.0                https://github.com/hadolint/hadolint
+
+Two of the fourteen are not OSI-licensed, and one of those two is not free for
+commercial use. Read these before pointing sastkit at a commercial codebase:
+
+  Brakeman  Brakeman Public Use License (Synopsys, Inc.). Free to use, but
+            "Commercial Uses of the Software for commercial purposes require a
+            commercial, non-free license". Scanning a commercial product's
+            source is a commercial use. Disable it with SK_DISABLE="brakeman",
+            or hold a Brakeman licence.
+            https://github.com/presidentbeef/brakeman/blob/main/LICENSE.md
+
+  Bearer    Elastic License 2.0. Free to use and modify, but you may not
+            provide it to third parties as a hosted or managed service.
+            Running it on your own code is unaffected.
+            https://www.elastic.co/licensing/elastic-license
+
+The other twelve are OSI-approved and free for commercial use. Note that
+TruffleHog is AGPL-3.0 and hadolint GPL-3.0: sastkit invokes both as separate
+programs in their own containers and links against neither, so their copyleft
+does not reach this repository — but it would reach a derivative that embedded
+them.
+
+`sastkit list` prints the tools a given checkout actually runs, and the table in
+README.md is kept in step with it by the test suite.

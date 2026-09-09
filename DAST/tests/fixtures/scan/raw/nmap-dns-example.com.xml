@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap">
+<host><address addr="203.0.113.53" addrtype="ipv4"/>
+<ports><port protocol="tcp" portid="53"><state state="open"/><service name="domain"/>
+<script id="dns-zonetransfer" output="Zone transfer successfully obtained for example.com"/>
+</port></ports>
+</host>
+</nmaprun>

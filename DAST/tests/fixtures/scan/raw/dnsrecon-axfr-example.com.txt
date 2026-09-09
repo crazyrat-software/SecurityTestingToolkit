@@ -1,0 +1,11 @@
+[*] Testing NS Servers for Zone Transfer
+[*] Checking for Zone Transfer for example.com name servers
+[*] Resolving SOA Record
+[+] 	 SOA ns1.example.com 203.0.113.53
+[*] Trying NS server 203.0.113.53
+[+] 203.0.113.53 Has port 53 TCP Open
+[+] AXFR: Success, zone transferred
+[*] 	 A example.com 203.0.113.10
+[*] 	 A www.example.com 203.0.113.10
+[*] 	 A internal-vpn.example.com 10.0.0.5
+[*] 	 MX example.com mail.example.com

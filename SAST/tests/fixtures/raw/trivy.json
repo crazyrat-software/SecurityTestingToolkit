@@ -1,0 +1,30 @@
+{
+ "SchemaVersion": 2,
+ "Results": [
+  {
+   "Target": "requirements.txt",
+   "Class": "lang-pkgs",
+   "Type": "pip",
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2023-32681",
+     "PkgName": "requests",
+     "InstalledVersion": "2.19.1",
+     "FixedVersion": "2.31.0",
+     "Severity": "MEDIUM",
+     "Title": "Requests: leak of Proxy-Authorization header",
+     "Description": "Requests is a HTTP library. Since 2.3.0, Requests leaks the header.",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2023-32681",
+     "CVSS": {
+      "nvd": {
+       "V3Score": 6.1
+      }
+     },
+     "CweIDs": [
+      "CWE-200"
+     ]
+    }
+   ]
+  }
+ ]
+}

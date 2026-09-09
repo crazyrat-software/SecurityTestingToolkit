@@ -1,0 +1,44 @@
+{
+ "matches": [
+  {
+   "vulnerability": {
+    "id": "CVE-2023-32681",
+    "severity": "Medium",
+    "description": "Requests leaks the Proxy-Authorization header.",
+    "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2023-32681",
+    "cvss": [
+     {
+      "metrics": {
+       "baseScore": 6.1
+      }
+     }
+    ],
+    "fix": {
+     "versions": [
+      "2.31.0"
+     ],
+     "state": "fixed"
+    }
+   },
+   "relatedVulnerabilities": [
+    {
+     "id": "GHSA-j8r2-6x86-q33q"
+    }
+   ],
+   "artifact": {
+    "name": "requests",
+    "version": "2.19.1",
+    "type": "python",
+    "locations": [
+     {
+      "path": "/src/requirements.txt"
+     }
+    ]
+   }
+  }
+ ],
+ "source": {
+  "type": "directory",
+  "target": "/src"
+ }
+}

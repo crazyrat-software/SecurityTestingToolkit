@@ -1,0 +1,11 @@
+{
+ "domain": "example.com",
+ "base_domain": "example.com",
+ "dnssec": false,
+ "spf": {"record": "v=spf1 include:_spf.example.net ~all", "valid": true,
+         "warnings": ["SPF record has more than 8 DNS lookups"]},
+ "dmarc": {"record": "v=DMARC1; p=none; rua=mailto:d@example.com", "valid": true,
+           "tags": {"p": {"value": "none"}, "rua": {"value": "mailto:d@example.com"}}},
+ "mta_sts": {"valid": false, "error": "The MTA-STS DNS record does not exist"},
+ "smtp_tls_reporting": {"valid": false, "error": "No TLS-RPT record"}
+}

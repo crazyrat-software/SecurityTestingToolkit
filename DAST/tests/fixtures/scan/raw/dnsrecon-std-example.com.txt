@@ -1,0 +1,7 @@
+[*] Performing General Enumeration of Domain: example.com
+[-] DNSSEC is not configured for example.com
+[*] 	 SOA ns1.example.com 203.0.113.53
+[*] 	 NS ns1.example.com 203.0.113.53
+[*] 	 MX mail.example.com 203.0.113.25
+[*] 	 A example.com 203.0.113.10
+[*] 	 TXT example.com v=spf1 include:_spf.example.net ~all

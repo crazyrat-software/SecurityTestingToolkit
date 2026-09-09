@@ -1,0 +1,53 @@
+{
+ "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+ "version": "2.1.0",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "name": "Bandit",
+     "rules": [
+      {
+       "id": "B602",
+       "shortDescription": {
+        "text": "subprocess_popen_with_shell_equals_true"
+       },
+       "fullDescription": {
+        "text": "subprocess call with shell=True identified, security issue."
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       }
+      }
+     ]
+    }
+   },
+   "results": [
+    {
+     "ruleId": "B602",
+     "message": {
+      "text": "subprocess call with shell=True identified, security issue."
+     },
+     "level": "error",
+     "properties": {
+      "issue_confidence": "HIGH",
+      "issue_severity": "HIGH"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "/src/src/app.py"
+        },
+        "region": {
+         "startLine": 42,
+         "endLine": 42
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

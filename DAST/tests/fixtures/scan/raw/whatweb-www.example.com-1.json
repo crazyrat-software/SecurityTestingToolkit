@@ -1,0 +1,7 @@
+[{"target":"https://www.example.com/","http_status":200,"request_config":{},"plugins":{
+"nginx":{"version":["1.18.0"]},
+"HTTPServer":{"string":["nginx/1.18.0"]},
+"WordPress":{"version":["5.4.2"]},
+"jQuery":{"version":["1.4.2"]},
+"Cookies":{"string":["session"]},
+"HTML5":{}}}]

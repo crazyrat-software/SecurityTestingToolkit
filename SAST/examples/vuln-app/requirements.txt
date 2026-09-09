@@ -1,0 +1,10 @@
+# Pinned to known-vulnerable releases so the SCA half of the toolkit has
+# something real to find. Every one of these has published advisories.
+Flask==0.12.2
+requests==2.19.1
+PyYAML==3.13
+Jinja2==2.10
+urllib3==1.24.1
+Django==2.0.1
+cryptography==2.3
+Pillow==5.2.0

@@ -1,0 +1,12 @@
+=== Trying www.example.com:25...
+=== Connected to www.example.com.
+<-  220 mail.example.com ESMTP Postfix
+ -> EHLO scanner
+<-  250-mail.example.com
+<-  250-PIPELINING
+<-  250-SIZE 10240000
+<-  250-AUTH PLAIN LOGIN
+<-  250 DSN
+ -> QUIT
+<-  221 2.0.0 Bye
+=== Connection closed with remote host.

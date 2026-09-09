@@ -1,0 +1,98 @@
+# Example CI job for a repository you want scanned. Copy to
+# .github/workflows/security.yml there and point the second checkout at wherever
+# you host sastkit.
+#
+# Results land in the sastkit checkout under reports/<repository-name>/, never in
+# the repository under test — SK_REPORTS_DIR pins them somewhere predictable so
+# the upload steps below know where to look.
+name: security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Dependency advisories appear after the code stops changing, so scan on a
+    # timer as well as on change.
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+  security-events: write   # required to upload SARIF
+  pull-requests: write     # required to comment the summary
+
+env:
+  # Absolute, so it does not matter which checkout is the working directory.
+  SK_REPORTS_DIR: ${{ github.workspace }}/sastkit-reports
+
+jobs:
+  sastkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the code under test
+        uses: actions/checkout@v4
+        with:
+          path: repo
+          fetch-depth: 0   # gitleaks scans history, which needs all of it
+
+      - name: Check out sastkit
+        uses: actions/checkout@v4
+        with:
+          repository: your-org/sastkit
+          ref: v1.0.0      # pin it; this decides what gets run against your code
+          path: sastkit
+
+      - name: Check the runner
+        run: sastkit/bin/sastkit doctor
+
+      - name: Pull and build the tool images
+        run: sastkit/bin/sastkit update
+
+      - name: Scan
+        id: scan
+        continue-on-error: true   # let the upload happen even when the gate fails
+        run: |
+          sastkit/bin/sastkit scan repo \
+            --fail-on high \
+            --min-confidence 40 \
+            --parallel 4
+
+      # `sastkit path` prints where the results actually went, which is the only
+      # thing that stays correct if the layout ever changes.
+      - name: Locate the results
+        id: results
+        if: always()
+        run: echo "dir=$(sastkit/bin/sastkit path repo)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to code scanning
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: ${{ steps.results.outputs.dir }}/sastkit.sarif
+          checkout_path: ${{ github.workspace }}/repo
+          category: sastkit
+
+      - name: Attach the full report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sastkit-report
+          path: |
+            ${{ steps.results.outputs.dir }}/report.html
+            ${{ steps.results.outputs.dir }}/summary.md
+            ${{ steps.results.outputs.dir }}/findings.json
+            ${{ steps.results.outputs.dir }}/raw/sbom.cdx.json
+          retention-days: 30
+
+      - name: Comment the summary on the pull request
+        if: github.event_name == 'pull_request'
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          path: ${{ steps.results.outputs.dir }}/summary.md
+
+      - name: Fail if the gate failed
+        if: steps.scan.outcome == 'failure'
+        run: |
+          echo "::error::sastkit gate failed — see the summary above"
+          exit 1

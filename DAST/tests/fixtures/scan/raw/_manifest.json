@@ -1,0 +1,7 @@
+{
+  "kit": "dastkit",
+  "version": "1.1.0",
+  "repository": "www.example.com",
+  "languages": "web,email,dns",
+  "duration_seconds": 4211
+}

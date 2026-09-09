@@ -1,0 +1,50 @@
+{
+ "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+ "version": "2.1.0",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "name": "hadolint",
+     "rules": [
+      {
+       "id": "DL3008",
+       "shortDescription": {
+        "text": "Pin versions in apt get install"
+       },
+       "fullDescription": {
+        "text": "Pin versions in apt get install."
+       },
+       "helpUri": "https://github.com/hadolint/hadolint/wiki/DL3008",
+       "defaultConfiguration": {
+        "level": "warning"
+       }
+      }
+     ]
+    }
+   },
+   "results": [
+    {
+     "ruleId": "DL3008",
+     "level": "note",
+     "message": {
+      "text": "Pin versions in apt get install."
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "/src/Dockerfile"
+        },
+        "region": {
+         "startLine": 5,
+         "endLine": 5
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

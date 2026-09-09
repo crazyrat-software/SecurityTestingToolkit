@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" args="nmap -Pn -sT">
+<host><status state="up"/><address addr="203.0.113.10" addrtype="ipv4"/>
+<ports>
+<extraports state="filtered" count="4"/>
+<port protocol="tcp" portid="25"><state state="open" reason="syn-ack"/><service name="smtp" product="Postfix smtpd"/></port>
+<port protocol="tcp" portid="80"><state state="open" reason="syn-ack"/><service name="http" product="nginx" version="1.18.0"/></port>
+<port protocol="tcp" portid="443"><state state="open" reason="syn-ack"/><service name="https" product="nginx"/></port>
+<port protocol="tcp" portid="3000"><state state="closed" reason="conn-refused"/></port>
+</ports>
+</host>
+</nmaprun>

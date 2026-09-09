@@ -1,0 +1,103 @@
+{
+ "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+ "version": "2.1.0",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "name": "semgrep",
+     "rules": [
+      {
+       "id": "python.lang.security.dangerous-subprocess-use",
+       "shortDescription": {
+        "text": "Semgrep Finding: python.lang.security.dangerous-subprocess-use"
+       },
+       "fullDescription": {
+        "text": "Detected subprocess function with user-controlled input."
+       },
+       "help": {
+        "text": "Detected subprocess function with user-controlled input. CWE-94"
+       },
+       "helpUri": "https://semgrep.dev/r/python.lang.security.dangerous-subprocess-use",
+       "properties": {
+        "tags": [
+         "security",
+         "CWE-94: Improper Control of Generation of Code"
+        ],
+        "security-severity": "8.5"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       }
+      },
+      {
+       "id": "python.flask.security.xss.audit.direct-use-of-jinja2",
+       "shortDescription": {
+        "text": "Semgrep Finding: direct-use-of-jinja2"
+       },
+       "fullDescription": {
+        "text": "Detected direct use of jinja2 leading to XSS."
+       },
+       "help": {
+        "text": "Cross-site scripting. CWE-79"
+       },
+       "properties": {
+        "tags": [
+         "security",
+         "CWE-79"
+        ],
+        "security-severity": "6.1"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       }
+      }
+     ]
+    }
+   },
+   "results": [
+    {
+     "ruleId": "python.lang.security.dangerous-subprocess-use",
+     "message": {
+      "text": "Detected subprocess function with user-controlled input."
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "file:///src/src/app.py"
+        },
+        "region": {
+         "startLine": 42,
+         "endLine": 42,
+         "snippet": {
+          "text": "subprocess.call('grep ' + q, shell=True)"
+         }
+        }
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "python.flask.security.xss.audit.direct-use-of-jinja2",
+     "message": {
+      "text": "Detected direct use of jinja2 leading to XSS."
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "/src/src/app.py"
+        },
+        "region": {
+         "startLine": 88,
+         "endLine": 88
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

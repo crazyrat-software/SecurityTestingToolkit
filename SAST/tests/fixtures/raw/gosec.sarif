@@ -1,0 +1,58 @@
+{
+ "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+ "version": "2.1.0",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "name": "gosec",
+     "rules": [
+      {
+       "id": "G204",
+       "shortDescription": {
+        "text": "Audit use of command execution"
+       },
+       "fullDescription": {
+        "text": "Subprocess launched with a potential tainted input"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "relationships": [
+        {
+         "target": {
+          "id": "78",
+          "toolComponent": {
+           "name": "CWE"
+          }
+         }
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "results": [
+    {
+     "ruleId": "G204",
+     "message": {
+      "text": "Subprocess launched with a potential tainted input"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "src/app.py"
+        },
+        "region": {
+         "startLine": 43,
+         "endLine": 43
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

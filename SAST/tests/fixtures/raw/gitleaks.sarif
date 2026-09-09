@@ -1,0 +1,51 @@
+{
+ "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+ "version": "2.1.0",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "name": "gitleaks",
+     "rules": [
+      {
+       "id": "aws-access-token",
+       "shortDescription": {
+        "text": "aws-access-token"
+       },
+       "fullDescription": {
+        "text": "Identified a pattern that may indicate AWS credentials."
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       }
+      }
+     ]
+    }
+   },
+   "results": [
+    {
+     "ruleId": "aws-access-token",
+     "message": {
+      "text": "Identified a pattern that may indicate AWS credentials, risking..."
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "/src/src/app.py"
+        },
+        "region": {
+         "startLine": 7,
+         "endLine": 7,
+         "snippet": {
+          "text": "AWS_KEY = \"REDACTED\""
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

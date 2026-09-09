@@ -1,0 +1,48 @@
+{
+ "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+ "version": "2.1.0",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "name": "bearer",
+     "rules": [
+      {
+       "id": "python_lang_weak_hash_md5",
+       "shortDescription": {
+        "text": "Usage of weak hashing library (MD5)"
+       },
+       "fullDescription": {
+        "text": "Weak hashing library detected."
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       }
+      }
+     ]
+    }
+   },
+   "results": [
+    {
+     "ruleId": "python_lang_weak_hash_md5",
+     "message": {
+      "text": "Usage of weak hashing library (MD5)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "/src/src/app.py"
+        },
+        "region": {
+         "startLine": 120,
+         "endLine": 120
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

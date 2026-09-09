@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# gosec — Go-specific rules driven by the real type checker, so it resolves
+# things a pattern matcher cannot (e.g. which io.Writer a tainted value reaches).
+# shellcheck disable=SC2034  # every tool_* field is read by bin/sastkit after sourcing
+tool_id="gosec"
+tool_name="gosec"
+tool_category="sast"
+tool_image="$IMG_GO"
+tool_langs="go"
+tool_net=1   # go/packages may need to resolve modules from the proxy
+tool_precision=65
+tool_desc="Go security analyzer"
+
+tool_run() {
+  local cache; cache="$(sk_cache_volume gomod)"
+  SK_ENV_ARGS="GOPATH=/tmp/go GOMODCACHE=/gomodcache GOFLAGS=-mod=mod GOTOOLCHAIN=local"
+  export SK_ENV_ARGS
+
+  local excl=""
+  local d
+  for d in $SK_EXCLUDES; do excl="$excl -exclude-dir=$d"; done
+
+  # gosec cannot write next to a read-only source tree, so everything goes to /out.
+  # shellcheck disable=SC2086
+  sk_docker_run "$SK_CN" "$tool_net" "$cache" /gomodcache "$tool_image" \
+    gosec -fmt sarif -out /out/gosec.sarif -no-fail -quiet $excl ./...
+}

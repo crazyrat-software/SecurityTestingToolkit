@@ -1,0 +1,82 @@
+{
+ "version": "1.0.0",
+ "repository": "fixture-app",
+ "repository_path": "/tmp/fixture-app",
+ "languages": "python javascript docker",
+ "duration_seconds": 91,
+ "offline": false,
+ "tools": [
+  {
+   "tool": "semgrep",
+   "status": "ok",
+   "duration": 30,
+   "exit_code": 1
+  },
+  {
+   "tool": "gosec",
+   "status": "ok",
+   "duration": 4,
+   "exit_code": 0
+  },
+  {
+   "tool": "bandit",
+   "status": "ok",
+   "duration": 3,
+   "exit_code": 0
+  },
+  {
+   "tool": "bearer",
+   "status": "ok",
+   "duration": 12,
+   "exit_code": 0
+  },
+  {
+   "tool": "trivy",
+   "status": "ok",
+   "duration": 20,
+   "exit_code": 0
+  },
+  {
+   "tool": "grype",
+   "status": "ok",
+   "duration": 18,
+   "exit_code": 0
+  },
+  {
+   "tool": "osv",
+   "status": "ok",
+   "duration": 6,
+   "exit_code": 0
+  },
+  {
+   "tool": "gitleaks",
+   "status": "ok",
+   "duration": 2,
+   "exit_code": 0
+  },
+  {
+   "tool": "trufflehog",
+   "status": "ok",
+   "duration": 5,
+   "exit_code": 0
+  },
+  {
+   "tool": "hadolint",
+   "status": "ok",
+   "duration": 1,
+   "exit_code": 0
+  },
+  {
+   "tool": "brakeman",
+   "status": "skipped",
+   "duration": 0,
+   "exit_code": 0
+  },
+  {
+   "tool": "njsscan",
+   "status": "failed",
+   "duration": 2,
+   "exit_code": 1
+  }
+ ]
+}

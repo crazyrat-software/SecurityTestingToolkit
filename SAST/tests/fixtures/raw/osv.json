@@ -1,0 +1,56 @@
+{
+ "results": [
+  {
+   "source": {
+    "path": "/src/requirements.txt",
+    "type": "lockfile"
+   },
+   "packages": [
+    {
+     "package": {
+      "name": "requests",
+      "version": "2.19.1",
+      "ecosystem": "PyPI"
+     },
+     "vulnerabilities": [
+      {
+       "id": "GHSA-j8r2-6x86-q33q",
+       "aliases": [
+        "CVE-2023-32681"
+       ],
+       "summary": "Unintended leak of Proxy-Authorization header in requests",
+       "affected": [
+        {
+         "ranges": [
+          {
+           "type": "ECOSYSTEM",
+           "events": [
+            {
+             "introduced": "2.3.0"
+            },
+            {
+             "fixed": "2.31.0"
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "groups": [
+      {
+       "ids": [
+        "GHSA-j8r2-6x86-q33q"
+       ],
+       "aliases": [
+        "CVE-2023-32681"
+       ],
+       "max_severity": "6.1"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

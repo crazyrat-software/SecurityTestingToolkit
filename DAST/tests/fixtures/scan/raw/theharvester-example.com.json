@@ -1,0 +1,2 @@
+{"hosts": ["www.example.com", "mail.example.com", "old-intranet.example.com"],
+ "emails": ["info@example.com"]}

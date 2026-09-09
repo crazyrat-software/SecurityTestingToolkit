@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Grype — Anchore's vulnerability matcher. Second independent advisory source;
+# where Grype and Trivy disagree on a package the report flags it rather than
+# silently picking one.
+# shellcheck disable=SC2034  # every tool_* field is read by bin/sastkit after sourcing
+tool_id="grype"
+tool_name="Grype"
+tool_category="sca"
+tool_image="$IMG_GRYPE"
+tool_langs="any"
+tool_net=1
+tool_precision=85
+tool_desc="Dependency vulnerability matching (Anchore feed)"
+
+tool_run() {
+  local cache; cache="$(sk_cache_volume grype)"
+  SK_ENV_ARGS="GRYPE_DB_CACHE_DIR=/cache GRYPE_CHECK_FOR_APP_UPDATE=false"
+  [ "${SK_OFFLINE:-0}" = "1" ] && SK_ENV_ARGS="$SK_ENV_ARGS GRYPE_DB_AUTO_UPDATE=false"
+  export SK_ENV_ARGS
+
+  # The glob patterns are for Grype to interpret inside the container against
+  # /src. Held in an array so the host shell neither word-splits nor — the part
+  # that actually bites — expands `**` against sastkit's own working directory.
+  local -a excl
+  local d
+  for d in $SK_EXCLUDES; do excl+=(--exclude "./$d/**"); done
+
+  sk_docker_run "$SK_CN" "$tool_net" "$cache" /cache "$tool_image" \
+    dir:/src -o json --file /out/grype.json -q "${excl[@]+"${excl[@]}"}"
+}

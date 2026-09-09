@@ -1,0 +1,7 @@
+[{"host":"www.example.com","ip":"203.0.113.10","port":"443","banner":"nginx/1.18.0","vulnerabilities":[
+{"id":"999957","method":"GET","url":"/","msg":"The anti-clickjacking X-Frame-Options header is not present."},
+{"id":"999103","method":"GET","url":"/.git/config","msg":"/.git/config: Git config file found, may expose the repository URL and credentials."},
+{"id":"600130","method":"GET","url":"/backup/","msg":"Directory indexing found: /backup/ exposes its contents."},
+{"id":"600200","method":"GET","url":"/","msg":"Server may leak inodes via ETags, header found with file /, fields: 0x5f2d 0x1a"},
+{"id":"999990","method":"GET","url":"/phpinfo.php","msg":"phpinfo() output found; it discloses configuration and may be vulnerable to XSS."}
+]}]

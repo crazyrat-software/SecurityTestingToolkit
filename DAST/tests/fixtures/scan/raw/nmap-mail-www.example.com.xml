@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap">
+<host><address addr="203.0.113.10" addrtype="ipv4"/>
+<ports>
+<port protocol="tcp" portid="25"><state state="open"/><service name="smtp"/>
+<script id="smtp-open-relay" output="Server is an open relay (16/16 tests)"/>
+<script id="smtp-enum-users" output="root - valid, admin - valid"/>
+<script id="smtp-starttls" output="SMTP service supports STARTTLS"/>
+</port>
+</ports>
+</host>
+</nmaprun>

@@ -1,0 +1,12 @@
+<!doctype html>
+<title>Acme Internal Portal</title>
+<h1>Acme Internal Portal</h1>
+<!-- An ancient jQuery, so a version-based check has something to find. -->
+<script src="/static/jquery-1.4.2.min.js"></script>
+<form action="/admin/" method="post">
+  <label>Username <input name="user"></label>
+  <label>Password <input name="pass" type="password"></label>
+  <button>Sign in</button>
+</form>
+<p><a href="/backup/">backups</a> · <a href="/admin/">admin</a> ·
+   <a href="/server-status">status</a></p>

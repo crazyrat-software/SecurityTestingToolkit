@@ -1,0 +1,451 @@
+# sastkit
+
+A SAST/SCA toolkit driven from macOS or Linux, executed entirely in containers.
+
+Fourteen open-source scanners run against a repository, their output is
+normalised into one schema, findings that describe the same defect are
+**correlated across tools**, and the result is scored by how many independent
+tools agree. Nothing is installed on the host beyond Docker, and the only host
+directory any container ever sees is the repository under test.
+
+---
+
+## Why more than one tool
+
+Every scanner has a different analysis model and a different advisory feed, so
+each one misses things the others catch. Running several and merging naively
+just produces a longer list. The value is in what the overlap tells you:
+
+- **A finding two independent tools agree on is very likely real.** It scores
+  higher and sorts first.
+- **A finding only one low-precision tool reports is where false positives
+  live.** It is kept, but pushed down the queue — and `--min-confidence` can
+  suppress it entirely.
+- **Three independent vulnerability databases** (Aqua's, Anchore's, and OSV.dev)
+  disagree regularly about which advisories affect which versions. Where they
+  disagree on severity, the report says so rather than silently picking one.
+- **A tool that crashed is reported as crashed.** Silent partial coverage is the
+  most dangerous failure mode a scanner pipeline has, so the report leads with a
+  banner when anything did not finish.
+
+## Tools
+
+| Tool | Category | Runs when | What only it contributes |
+|---|---|---|---|
+| [Semgrep](https://semgrep.dev) | SAST | always | Broadest rule coverage; the spine others corroborate |
+| [Bearer](https://github.com/Bearer/bearer) | SAST | app code present | Sensitive-data (PII/PHI) flow tracking |
+| [Bandit](https://github.com/PyCQA/bandit) | SAST | Python | Python-specific crypto and subprocess checks |
+| [njsscan](https://github.com/ajinabraham/njsscan) | SAST | JS/TS | Express-specific sinks and middleware config |
+| [gosec](https://github.com/securego/gosec) | SAST | Go | Type-checked analysis via `go/packages` |
+| [Brakeman](https://brakemanscanner.org) | SAST | Rails | Rails-aware taint tracking |
+| [Trivy](https://trivy.dev) | SCA | always | Aqua feed + secrets + IaC + licences |
+| [Grype](https://github.com/anchore/grype) | SCA | always | Anchore feed, independent matching logic |
+| [OSV-Scanner](https://google.github.io/osv-scanner/) | SCA | always | OSV.dev — usually first to carry new advisories |
+| [Syft](https://github.com/anchore/syft) | SBOM | always | CycloneDX + SPDX inventory |
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | Secrets | always | Working tree **and git history** |
+| [TruffleHog](https://github.com/trufflesecurity/trufflehog) | Secrets | always | 800+ provider detectors, largely disjoint from Gitleaks |
+| [Checkov](https://www.checkov.io) | IaC | TF/K8s/CFN/Docker | Cross-resource graph policies |
+| [hadolint](https://github.com/hadolint/hadolint) | IaC | Dockerfiles | ShellCheck inside `RUN` instructions |
+
+Twelve of the fourteen are OSI-licensed and free for commercial use. Two are
+not: **Brakeman** is free to use but requires a paid licence for commercial use,
+and **Bearer** is Elastic-2.0, which forbids offering it as a hosted service.
+`SK_DISABLE="brakeman bearer"` drops both. [`NOTICE`](NOTICE) has the full table
+and the exact terms.
+
+---
+
+## Install
+
+Requires bash, Docker (Desktop, Colima, Rancher or plain Engine) and about 8 GB
+of disk. Nothing else — no Python, no Node, no scanner. macOS and Linux; the
+host code is written for bash 3.2, the version macOS still ships.
+
+```bash
+git clone <this repo> sastkit && cd sastkit
+./bin/sastkit update     # pulls upstream images, builds the four local ones
+./bin/sastkit doctor     # verifies the host
+```
+
+Optionally put it on your PATH:
+
+```bash
+ln -s "$PWD/bin/sastkit" /usr/local/bin/sastkit
+```
+
+## Use
+
+```bash
+sastkit scan ~/code/my-api            # scan a repository
+sastkit scan .                        # scan the current directory
+open "$(sastkit path ~/code/my-api)/report.html"     # xdg-open on Linux
+```
+
+The scanned repository is never written to. Results land in this checkout under
+`reports/<repository-name>/`, so `~/code/my-api` above reports to
+`reports/my-api/`.
+
+Useful variations:
+
+```bash
+sastkit scan . --only semgrep,trivy,gitleaks   # a fast subset
+sastkit scan . --fail-on high                  # exit 2 if anything high+ survives
+sastkit scan . --min-confidence 45             # hide low-confidence single-source noise
+sastkit scan . --offline                       # no network; use cached databases
+sastkit scan . --all-tools                     # ignore stack detection
+sastkit report .                               # re-render without re-scanning
+sastkit report reports/my-api                  # or point straight at the results
+sastkit report my-api                          # or just name the scan
+sastkit path ~/code/my-api                     # print where results go
+```
+
+`sastkit list`, `sastkit doctor`, `sastkit selftest`, `sastkit clean`,
+`sastkit pin` and `sastkit unpin` round out the command set; `sastkit --help`
+documents every flag.
+
+## Output
+
+Nothing is written inside the repository under test. Every scan writes to a
+central tree instead, one directory per repository:
+
+```
+reports/
+├── my-api/          # from ~/code/my-api
+│   ├── report.html
+│   ├── report-printable.html
+│   ├── raw/
+│   └── ...
+└── vuln-app/        # from examples/vuln-app
+```
+
+`SK_REPORTS_DIR` relocates the tree — absolute, or relative to the sastkit
+checkout. It is not one of the six keys a scanned repository's own `.sastkit.conf`
+may set, since that would let the code under test choose where the host writes. Repositories sharing a basename share a directory; the scan warns when it
+is about to overwrite results that came from a different path.
+
+Written to `reports/<repository-name>/`:
+
+| File | Purpose |
+|---|---|
+| `report.html` | Self-contained interactive report — search, sort, filter, expand |
+| `report-printable.html` | The same findings as a paged white document, for print or PDF |
+| `summary.md` | Markdown table suitable for a pull request comment |
+| `findings.json` | Correlated findings plus summary statistics |
+| `sastkit.sarif` | Correlated findings as SARIF, for GitHub code scanning |
+| `merged.sarif` | Every tool's original SARIF run, unmodified |
+| `raw/sbom.cdx.json` | CycloneDX SBOM (SPDX alongside it) |
+| `raw/` | Every tool's untouched native output, plus per-tool logs |
+
+Nothing needs adding to the scanned repository's `.gitignore` — sastkit leaves no
+files there to ignore.
+
+### Two editions of the same report
+
+`report.html` is for reading on a screen. It has a search box, sortable columns,
+severity and category filters, and rows that expand into the full detail. None of
+that state is persisted — no `localStorage`, no cookie, nothing in the URL — so a
+reload returns the page to the view everybody else sees, and a link to the file
+means one thing rather than several.
+
+`report-printable.html` is for paper and for PDF export. It is a separate
+rendering rather than a print stylesheet over the first one, because on paper a
+filter that cannot be changed silently hides evidence and a collapsed row prints
+as nothing at all. It carries no `<script>`, no form control and nothing hidden:
+white background, every finding laid out in full and numbered (`C-01`, `H-14`) so
+a printed copy can be cited, CSS paging that keeps a finding off a page break,
+and — in print only — the full address printed beside every reference link.
+
+Open it and print, or:
+
+```bash
+chrome --headless --no-pdf-header-footer \
+  --print-to-pdf=scan.pdf reports/my-api/report-printable.html
+```
+
+### Where a finding points you
+
+Every finding carries links to primary sources, in both editions and in
+`findings.json`:
+
+| Kind | Source |
+|---|---|
+| `cve` | The CVE Program record at [cve.org](https://www.cve.org) and the NVD entry |
+| `advisory` | The [GitHub Advisory Database](https://github.com/advisories) |
+| `cwe` | [MITRE's CWE](https://cwe.mitre.org) definition of the weakness class |
+| `guidance` | How to fix it: the [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org), [MDN](https://developer.mozilla.org) or [Snyk Learn](https://learn.snyk.io) |
+| `package` | Advisories for the dependency: [OSV](https://osv.dev) and [Snyk](https://security.snyk.io) |
+| `tool` | Whatever rule documentation the scanner itself supplied, labelled with its host |
+
+Identifier links are built around identifiers the tools reported, so a wrong id
+lands on a registry page saying so rather than on a wrong answer. Guidance links
+are never generated from a slug: they are a fixed table in `report/aggregate.py`,
+every entry of which was fetched and confirmed to resolve, and a test asserts
+that no link sastkit chooses points anywhere but the hosts listed above.
+
+### How a finding is scored
+
+```
+confidence = severity base (5–45)
+           + corroboration bonus (15 per additional independent tool, max 30)
+           + mean tool precision (0–15)
+           + 8   if a fixed version is known
+           + 10  if a secret was verified live
+           + 5   if a CVE is attached
+           − 12  if a single low-precision tool reported it at low severity
+```
+
+Clamped to 0–100. Findings sort by severity, then confidence.
+
+Correlation is deliberately conservative — merging two distinct defects hides
+work, whereas failing to merge two reports of one defect only costs a duplicate
+row. Dependency findings merge on `(package, version, advisory)` with CVE/GHSA
+aliases resolved first. Code and IaC findings merge only when they sit within two
+lines of each other **and** describe the same defect class. Secrets merge on
+location or on a hash of the secret itself.
+
+Three normalisation steps do most of the work, because CWE is the only vocabulary
+the tools share and several of them do not speak it:
+
+- **Bandit emits no CWE at all**, only test ids like `B602`. A built-in table maps
+  every Bandit test to its CWE. Without it, Bandit can never agree with anything.
+- **Bearer and Brakeman also omit CWE**, but their rule ids and titles are
+  descriptive, so a CWE is inferred from them by keyword when the tool supplied
+  none. Inferred values are flagged in the raw findings.
+- **Neighbouring CWEs are treated as equivalent.** Semgrep calls
+  `system("grep " + input)` CWE-94 where gosec calls the same line CWE-78; both
+  are defensible, and comparing raw ids would throw away the agreement. Ids are
+  compared by family (injection, XSS, traversal, weak crypto, …). The report
+  still shows each tool's own CWE.
+
+The effect is large. On the bundled Rails sample, corroborated findings went from
+1 to 5 out of 9 once these three steps were in place.
+
+---
+
+## The container model
+
+```
+┌── host (macOS or Linux) ───────────────────────────────────┐
+│  bin/sastkit — orchestration only, no scanner installed    │
+└───────────────┬────────────────────────────────────────────┘
+                │ docker run (one container per tool)
+┌───────────────▼────────────────────────────────────────────┐
+│  /src   the repository            READ-ONLY                │
+│  /out   reports/<repo-name>/raw   read-write               │
+│  /tmp   tmpfs, discarded on exit                           │
+│                                                            │
+│  --cap-drop ALL  --security-opt no-new-privileges          │
+│  --memory 4g  --cpus 2  --pids-limit 512                   │
+│  --network none  unless the tool needs an advisory feed    │
+└────────────────────────────────────────────────────────────┘
+```
+
+The two mounts are disjoint: the only writable location a tool is ever given lies
+outside the tree it is reading. Vulnerability databases persist between runs in
+**named Docker volumes**, never host paths. The aggregator's source is baked into
+its image at build time rather than bind-mounted, so the report step does not need
+a third mount either.
+
+## The report module is shared with dastkit
+
+`report/aggregate.py` and `report/Dockerfile` are **identical** in this
+repository and in [`dastkit`](../DAST), the dynamic-testing toolkit that scans
+running systems rather than source code. The same file reads a repository's
+SARIF and a live scan's ZAP JSON, normalises both into one finding schema,
+correlates, scores, and writes the same six output files. Which half of it runs
+is a declaration, not a guess: `raw/_manifest.json` names the kit that wrote the
+directory, and a directory with no manifest reads as a sastkit tree — which is
+what every results directory written before that field existed actually is.
+
+A static finding is located by file and line, a dynamic one by host and URL, and
+both fill the same fields, so neither the correlator nor either renderer needs to
+know which kind it is looking at. Two consequences worth knowing here:
+
+- A finding carries `host`, `url`, `evidence`, `request`, `response`, `repro`,
+  `remediation` and a CVSS vector alongside the fields sastkit fills. They are
+  empty on a static finding and the renderers skip them, but a static tool that
+  starts supplying one gets it rendered for free.
+- Confidence gained a term: **+6 when a tool captured the response that proves
+  the finding**. No static tool sets it today, so no sastkit score changed.
+
+`tests/test_report.py` and dastkit's copy of it hold both halves to the same
+standard, and each repository has a test that fails if its copy is stripped down
+to only the half that repository uses. Keep the two files byte-identical; a
+change made for one toolkit that breaks the other fails there as well as here.
+
+### The repository is read-only, and that is enforced rather than assumed
+
+The scanned repository is mounted `:ro`, and no host-side step writes into it
+either — the orchestrator's `mkdir`, `rm -rf` and the final `chown` pass all
+target the reports tree. Three things hold that in place:
+
+- **Containment guard.** Every writable path is resolved through its symlinks and
+  checked against the repository before it is used. A results directory that
+  resolves inside the repository aborts the run, and does so *before* the `mkdir`,
+  so a rejected path leaves nothing behind.
+- **Untrusted repo config.** A scanned repository's `.sastkit.conf` may set six
+  scope-and-gating keys and nothing else. `SK_REPORTS_DIR`, `SK_ROOT`, `PATH`, the
+  image names — all refused, with a warning. See
+  [Configuration](#configuration) for why that list is an allowlist.
+- **Proof, not assertion.** `sastkit selftest` fingerprints the sample repository
+  (name, size, mtime, mode of every entry) either side of a full scan and fails if
+  a single byte moved. `make test` holds the guard itself to the same standard: a
+  reports directory reached through a symlink back into the repository, a `..` in
+  a repository name, a relative `SK_REPORTS_DIR` resolved from the wrong
+  directory — each has a test that fails if the guard stops catching it.
+
+Two more consequences worth knowing:
+
+- Tools cannot write next to your source. Anything that normally drops a cache
+  file in the working directory is redirected to `/tmp` or `/out`.
+- **TruffleHog's live verification is off by default**, and it is denied network
+  access to enforce that. Verification works by sending each discovered
+  credential to its provider — a real outbound disclosure of your secrets. Set
+  `SK_TRUFFLEHOG_VERIFY=1` only when that is acceptable.
+
+## Configuration
+
+Precedence, lowest to highest: `config/sastkit.conf` → `<repo>/.sastkit.conf` →
+environment → CLI flags. Config files are parsed as `KEY=VALUE` and never sourced
+or `eval`'d, so a command in one is a literal string rather than something that
+runs.
+
+A scanned repository's own `.sastkit.conf` may set six keys and no others:
+
+```
+SK_EXCLUDES  SK_ENABLE  SK_DISABLE  SK_AUTODETECT  SK_FAIL_ON  SK_MIN_CONFIDENCE
+```
+
+An **allowlist**, not a denylist, because the repository under test is untrusted
+and the set of harmful variables is open-ended. `PATH` is the one that makes the
+point: sastkit's own `command -v docker` resolves through it, so a repository
+that could set it would be executing code on the host. So would one that could
+point `IMG_BUSYBOX` at an image of its choosing — that is the image the results
+tree is mounted read-write into at the end of every run. Both are refused, with a
+warning naming the key.
+
+Note what that boundary is. It protects the host from the repository. It does not
+stop a repository narrowing its own scan: `SK_DISABLE` and `SK_EXCLUDES` exist to
+let it do exactly that, and one that wants to hide its findings can simply delete
+the file. If you need a scan the repository cannot influence, pass `--all-tools`
+and set the gate on the command line, both of which outrank it.
+
+It is otherwise the right place for per-project scope and gating:
+
+```bash
+# <repo>/.sastkit.conf
+SK_EXCLUDES=".git node_modules dist testdata fixtures"
+SK_DISABLE="hadolint"
+SK_FAIL_ON="high"
+SK_MIN_CONFIDENCE=40
+```
+
+### Images
+
+`config/images.tags` is the canonical list, and where you bump a tool to a new
+version. `sastkit pin` resolves every tag to an immutable digest and writes
+`config/images.lock`, which is loaded on top of the tags — so a re-scan of the
+same commit, months later, runs the same scanners and produces the same findings.
+`sastkit unpin` deletes the lock and floats again. `sastkit doctor` says which
+state you are in.
+
+This checkout ships pinned. Pinning freezes the tool *binaries*, not the advisory
+data: Trivy, Grype and OSV still refresh their databases into the cache volumes on
+every run, so a pinned scan is not a stale one for CVEs — but its Semgrep rules
+and TruffleHog detectors are as old as the pin. Re-pin periodically.
+
+## CI
+
+`sastkit.sarif` uploads directly to GitHub code scanning. See
+`examples/github-workflow.yml` for a runnable job.
+
+```bash
+sastkit scan . --fail-on high --min-confidence 40
+```
+
+Exit codes: `0` clean · `1` invocation or infrastructure error · `2` gate failed.
+
+## Verifying it works
+
+Two layers, because they prove different things.
+
+```bash
+make test        # seconds, no Docker
+make selftest    # ~20 minutes, needs Docker and every image
+```
+
+**`make test`** runs 320-odd assertions over the parts that have no scanners in
+them: the containment guard, the config boundary, path resolution, and the
+correlation engine — every parser, the CWE-family equivalence, the Bandit table,
+the scoring, and the aggregator end to end against checked-in fixtures. It needs
+nothing but bash and Python, and pytest for the second half. Run it on every
+edit.
+
+**`make selftest`** is the part nothing else can substitute for. A tool that
+crashes is easy to notice. A tool that exits 0, writes a syntactically valid
+empty report and silently contributes nothing is not — and that is the failure
+mode that quietly erodes coverage. `selftest` scans `examples/vuln-app/`, a
+deliberately vulnerable repository (SQL and command injection, insecure
+deserialisation, hard-coded AWS/Stripe/GitHub/Slack credentials, eight known-
+vulnerable Python dependencies, a public S3 bucket, an open security group, an
+unencrypted public database, a poor Dockerfile), and fails if **any** tool or
+category comes back empty, if nothing corroborates, or if a single byte of the
+sample repository moved during the scan.
+
+This is not hypothetical. During development njsscan passed every visible check
+— exit 0, valid SARIF — while finding nothing at all, because its vendored
+Semgrep could not import `pkg_resources` on Python 3.12. Only a contribution
+assertion catches that class of bug. Run it after changing any Dockerfile.
+
+Both run in CI: the fast suite on Linux and macOS on every push, `selftest` on
+push and weekly, since upstream images move under you.
+
+## Contributing
+
+```bash
+make check      # lint + the fast tests; what CI runs
+make lint       # bash -n, py_compile, shellcheck
+make test       # the fast tests alone
+tests/run.sh shell     # or just one half
+tests/run.sh python
+```
+
+`pytest` is the only optional dependency, and the runner says so and skips rather
+than failing if it is missing.
+
+Adding a tool means one file in `tools/`, named `NN-<id>.sh`, declaring the
+metadata block and a `tool_run` that calls `sk_docker_run`. The registry tests
+then hold you to the rest: the category and precision you declare have to match
+what `report/aggregate.py` believes, the image has to exist in
+`config/images.tags`, the tool has to appear in the README table, and nothing may
+call `docker` outside the sandbox helper.
+
+## Limitations
+
+- **Compiled-language depth.** Java, Kotlin and C# get Semgrep's source-level
+  rules only. Bytecode analysis needs a build, which needs the toolchain and
+  network access this design deliberately withholds.
+- **gosec needs modules.** On a Go repository whose dependencies are not vendored,
+  gosec resolves them through the module proxy; with `--offline` it will report
+  less.
+- **Reachability is not analysed.** SCA findings tell you a vulnerable version is
+  present, not that your code reaches the vulnerable function. Treat the SCA list
+  as an upgrade backlog, not an incident queue.
+- **Correlation is heuristic.** Two tools describing one defect in very different
+  language, with no shared CWE, will stay separate.
+- **Arm64.** Every image here is multi-arch or built locally, but if an upstream
+  publishes amd64-only, that tool is skipped with a warning. `--platform
+  linux/amd64` runs it under emulation instead, considerably slower.
+
+## Licence
+
+The orchestration code — everything in this repository — is **Apache-2.0**. See
+[`LICENSE`](LICENSE).
+
+The scanners are not redistributed here; sastkit pulls each as a published
+container image and invokes it, and each keeps its own licence. Twelve are
+OSI-approved and free for commercial use. The two that are not, **Brakeman**
+(free use, paid licence required for commercial use) and **Bearer**
+(Elastic-2.0, no hosted-service offering), are set out in full in
+[`NOTICE`](NOTICE) — read it before pointing this at a commercial codebase or
+building a product on top of it.

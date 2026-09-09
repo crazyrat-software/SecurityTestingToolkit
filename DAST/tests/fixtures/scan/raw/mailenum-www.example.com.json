@@ -1,0 +1,9 @@
+{"tool":"mailenum","host":"www.example.com","control_user":"zzq7x-does-not-exist",
+"results":[
+ {"service":"smtp","port":25,"results":[
+   {"user":"root","method":"VRFY","result":"valid","evidence":"250 root <root@example.com>"},
+   {"user":"admin","method":"VRFY","result":"ambiguous","evidence":"252 cannot verify"},
+   {"user":"nosuchuser","method":"VRFY","result":"invalid","evidence":"550 unknown"}]},
+ {"service":"imap","port":143,"results":[
+   {"user":"root","method":"LOGIN-compare","result":"invalid","evidence":"NO login failed"}]}],
+"errors":[{"port":110,"error":"connection refused"}]}

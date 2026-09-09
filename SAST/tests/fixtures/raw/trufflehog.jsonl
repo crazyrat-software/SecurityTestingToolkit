@@ -1,0 +1,3 @@
+{"DetectorName": "AWS", "DetectorType": 2, "Verified": false, "Raw": "AKIAIOSFODNN7EXAMPLE", "SourceMetadata": {"Data": {"Filesystem": {"file": "/src/src/app.py", "line": 7}}}}
+not json at all, which must be skipped rather than fatal
+{"SourceMetadata": {"Data": {"Filesystem": {"file": "/src/x", "line": 1}}}}

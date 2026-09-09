@@ -1,0 +1,18 @@
+t001	done	probe	probe	www.example.com	00-probe.sh		raw/probe-www.example.com.log	nmap
+t002	done	web	zap	www.example.com	10-zap.sh		raw/zap-www.example.com.log	zap
+t003	done	web	nuclei	www.example.com	11-nuclei.sh		raw/nuclei-www.example.com.log	nuclei
+t004	done	web	nikto	www.example.com	12-nikto.sh		raw/nikto-www.example.com.log	nikto
+t005	done	web	whatweb	www.example.com	13-whatweb.sh		raw/whatweb-www.example.com.log	whatweb
+t006	done	web	wafw00f	www.example.com	14-wafw00f.sh		raw/wafw00f-www.example.com.log	wafw00f
+t007	failed	email	nmap-mail	www.example.com	20-nmap-mail.sh		raw/nmap-mail-www.example.com.log	nmap
+t008	done	email	testssl	www.example.com	21-testssl.sh		raw/testssl-www.example.com.log	testssl.sh
+t009	done	email	mailenum	www.example.com	22-mailenum.sh		raw/mailenum-www.example.com.log	mailenum
+t010	done	email	swaks	www.example.com	23-swaks.sh		raw/swaks-www.example.com.log	swaks
+t011	done	email	checkdmarc	example.com	24-checkdmarc.sh		raw/checkdmarc-example.com.log	checkdmarc
+t012	done	dns	dnsrecon	example.com	30-dnsrecon.sh	axfr	raw/dnsrecon-axfr-example.com.log	dnsrecon
+t013	done	dns	subfinder	example.com	31-subfinder.sh		raw/subfinder-example.com.log	subfinder
+t014	done	dns	theharvester	example.com	32-theharvester.sh		raw/theharvester-example.com.log	theHarvester
+t015	done	dns	dnsx	example.com	34-dnsx.sh		raw/dnsx-example.com.log	dnsx
+t016	done	dns	dnstwist	example.com	35-dnstwist.sh		raw/dnstwist-example.com.log	dnstwist
+t017	skipped	web	zap-api	www.example.com	15-zap-api.sh		raw/zap-api-www.example.com.log	zap
+t018	done	dns	nmap-dns	example.com	33-nmap-dns.sh		raw/nmap-dns-example.com.log	nmap

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Bearer — dataflow-oriented SAST with a privacy/sensitive-data lens. Overlaps
+# Semgrep on injection classes (useful corroboration) but is the only tool here
+# that tracks PII reaching logs, third parties, or storage.
+# shellcheck disable=SC2034  # every tool_* field is read by bin/sastkit after sourcing
+tool_id="bearer"
+tool_name="Bearer"
+tool_category="sast"
+tool_image="$IMG_BEARER"
+tool_langs="python javascript typescript ruby java php go"
+tool_net=1
+tool_precision=70
+tool_desc="Dataflow SAST plus sensitive-data (PII/PHI) leak detection"
+
+tool_run() {
+  local cache; cache="$(sk_cache_volume bearer)"
+  SK_ENV_ARGS="BEARER_DISABLE_VERSION_CHECK=true"
+  export SK_ENV_ARGS
+
+  local skips=""
+  local d
+  for d in $SK_EXCLUDES; do skips="${skips:+$skips,}$d"; done
+
+  sk_docker_run "$SK_CN" "$tool_net" "$cache" /tmp/cache/bearer "$tool_image" \
+    scan /src \
+      --format sarif \
+      --output /out/bearer.sarif \
+      --scanner sast,secrets \
+      --exit-code 0 \
+      --disable-version-check \
+      --quiet \
+      ${skips:+--skip-path "$skips"}
+}

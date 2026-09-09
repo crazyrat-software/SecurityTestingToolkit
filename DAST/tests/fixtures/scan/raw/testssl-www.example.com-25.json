@@ -1,0 +1,8 @@
+[{"host":"www.example.com","port":"25","name":"smtp","tls_protocol":"TLS 1.2","results":[
+{"id":"SSLv3","severity":"HIGH","finding":"offered (NOT ok)","cwe":"CWE-327"},
+{"id":"TLS1_1","severity":"LOW","finding":"offered (deprecated)"},
+{"id":"cipherlist_3DES_IDEA","severity":"MEDIUM","finding":"offered"},
+{"id":"cert_expiration_status","severity":"OK","finding":"90 days"},
+{"id":"ROBOT","severity":"CRITICAL","finding":"VULNERABLE","cve":"CVE-2017-13099"},
+{"id":"scanTime","severity":"INFO","finding":"142"}
+]}]

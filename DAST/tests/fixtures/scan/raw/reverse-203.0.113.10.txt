@@ -1,0 +1,1 @@
+reverse lookup for 203.0.113.10 -> ("www.example.com", [], ["203.0.113.10"])

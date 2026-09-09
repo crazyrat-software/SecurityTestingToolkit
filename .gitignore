@@ -1,0 +1,19 @@
+# Scan results — one directory per scanned repository
+reports/
+logs/
+workspace/
+
+
+# Legacy in-repo results directory, from before output was centralised
+.sastkit/
+
+# Python bytecode and test caches
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# A local virtualenv for running the test suite
+.venv/
+venv/
+
+.DS_Store

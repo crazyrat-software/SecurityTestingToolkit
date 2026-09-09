@@ -1,0 +1,4 @@
+{"host":"www.example.com","source":"crtsh"}
+{"host":"mail.example.com","source":"certspotter"}
+{"host":"vpn.example.com","source":"crtsh"}
+{"host":"staging.example.com","source":"otx"}

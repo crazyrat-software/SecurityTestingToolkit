@@ -1,0 +1,18 @@
+{
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.5",
+ "components": [
+  {
+   "name": "requests",
+   "version": "2.19.1",
+   "type": "library",
+   "purl": "pkg:pypi/requests@2.19.1"
+  },
+  {
+   "name": "express",
+   "version": "4.16.0",
+   "type": "library",
+   "purl": "pkg:npm/express@4.16.0"
+  }
+ ]
+}

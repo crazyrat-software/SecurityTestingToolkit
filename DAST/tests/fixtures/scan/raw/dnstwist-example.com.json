@@ -1,0 +1,4 @@
+[{"fuzzer":"*original","domain":"example.com","dns_a":["203.0.113.10"]},
+ {"fuzzer":"homoglyph","domain":"examp1e.com","dns_a":["198.51.100.7"],"dns_mx":["mail.examp1e.com"]},
+ {"fuzzer":"addition","domain":"examples.com","dns_a":["198.51.100.9"]},
+ {"fuzzer":"omission","domain":"exmple.com"}]
