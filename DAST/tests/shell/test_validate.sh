@@ -9,7 +9,7 @@
 set -u
 DIR="$(cd "$(dirname "$0")" && pwd -P)"
 . "$DIR/harness.sh"
-DK_SOURCE_ONLY=1 . "$DIR/../../dastkit.sh"
+DK_SOURCE_ONLY=1 . "$DIR/../../bin/dastkit.sh"
 load_config
 
 suite "is_ip"

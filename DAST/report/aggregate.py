@@ -3046,11 +3046,19 @@ def write_html(path, summary, results):
         ("__CORR__", str(summary["corroborated"])),
         ("__SBOM__", str(summary["sbom"]["components"])),
         ("__BAR__", bar), ("__TOOLROWS__", rows),
-        # Findings quote real source code, which can contain "</script>" and
-        # would otherwise terminate the block early and break the page. Escaping
-        # the slash is invisible to JSON.parse but not to the HTML tokeniser.
+        # Findings quote whatever was actually read: source code for a static
+        # scan, whole HTTP responses for a dynamic one. Both carry "</script>",
+        # and a captured response also carries "<!--" and "<script". Escaping
+        # only the slash is not enough, because "<!--" puts the HTML tokeniser
+        # into script-data-escaped state and a following "<script" into
+        # double-escaped state, where this block's own "</script>" stops closing
+        # it — the rest of the document is then swallowed as script text, the
+        # script never parses, and the page renders the summary cards with an
+        # empty findings table. Escaping every "<" keeps the tokeniser in plain
+        # script-data state from open tag to close. JSON.parse cannot tell the
+        # difference: "<" occurs only inside JSON strings.
         ("__DATA__", json.dumps(results, separators=(",", ":"))
-                         .replace("</", "<\\/")
+                         .replace("<", "\\u003c")
                          .replace(" ", "\\u2028")
                          .replace(" ", "\\u2029")),
     ]:

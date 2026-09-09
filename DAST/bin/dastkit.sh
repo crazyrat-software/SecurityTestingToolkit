@@ -15,7 +15,7 @@
 # function; nothing in this script knows any tool by name. The report is built
 # by report/aggregate.py, which is byte-for-byte the same file sastkit uses.
 #
-# See: ./dastkit.sh help
+# See: ./bin/dastkit.sh help
 # =============================================================================
 
 set -u
@@ -23,8 +23,10 @@ set -u
 DK_VERSION="1.1.0"
 
 # Derived from this file's own location, not from $0, so it is right whether
-# dastkit.sh was executed, invoked through a symlink on PATH, or sourced by the
-# test suite. Symlinks are resolved first for the same reason.
+# bin/dastkit.sh was executed, invoked through a symlink on PATH, or sourced by
+# the test suite. Symlinks are resolved first for the same reason: putting the
+# script on PATH with `ln -s` is the documented install, and BASH_SOURCE would
+# otherwise point at the symlink's directory rather than the checkout.
 dk_self="${BASH_SOURCE[0]:-$0}"
 while [ -L "$dk_self" ]; do
   dk_link="$(readlink "$dk_self")"
@@ -33,7 +35,7 @@ while [ -L "$dk_self" ]; do
     *)  dk_self="$(dirname "$dk_self")/$dk_link" ;;
   esac
 done
-DK_ROOT="$(cd "$(dirname "$dk_self")" && pwd -P)"
+DK_ROOT="$(cd "$(dirname "$dk_self")/.." && pwd -P)"
 unset dk_self dk_link
 CFG="$DK_ROOT/config"
 TPL_DIR="$DK_ROOT/templates"
@@ -90,7 +92,7 @@ load_config() {
   for f in "$CFG"/web/*.conf "$CFG"/email/*.conf "$CFG"/dns/*.conf; do
     [ -f "$f" ] && . "$f"
   done
-  # Loaded last so it wins: `dastkit.sh pin` writes image digests here, and
+  # Loaded last so it wins: `bin/dastkit.sh pin` writes image digests here, and
   # `unpin` deletes it. See cmd_pin for what pinning does and does not freeze.
   [ -f "$CFG/images.lock" ] && . "$CFG/images.lock"
   # fallbacks (config files are the source of truth when present)
@@ -485,7 +487,7 @@ any_email_port() {
 
 # ------------------------------------------------------------- registry ----
 # Every tool is one file in tools/, named NN-<id>.sh, declaring a metadata block
-# and a tool_run function. Nothing else in dastkit.sh knows the tools by name:
+# and a tool_run function. Nothing else in bin/dastkit.sh knows the tools by name:
 # the plan is built by walking this directory, and the runner dispatches by
 # sourcing the file the plan recorded. Adding a tool is one file, and the test
 # suite holds it to the rest — the id has to be unique, the precision has to
@@ -689,8 +691,60 @@ write_manifest() { # sdir
 JSON
 }
 
+# The aggregator image bakes report/aggregate.py in at build time, so an image
+# that merely *exists* is not necessarily the reporting engine in this checkout:
+# edit aggregate.py and every later report is still written by the old copy.
+# That failure is silent — the scan succeeds, the counts and the printable
+# edition are right, and only what the stale engine got wrong is missing. So the
+# image carries the digest of the file it was built from, and is rebuilt
+# whenever the two diverge. Nothing to rebuild in the common case; docker's
+# layer cache makes even the rebuild cheap.
+engine_digest() {
+  local f="$DK_ROOT/report/aggregate.py"
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$f" | cut -d' ' -f1
+  else
+    sha256sum "$f" | cut -d' ' -f1
+  fi
+}
+
+image_engine_digest() { # image
+  docker image inspect --format '{{index .Config.Labels "kit.engine.sha256"}}' \
+    "$1" 2>/dev/null
+}
+
+# Builds the aggregator image if it is missing or was built from a different
+# aggregate.py. Non-zero only if there is no usable image afterwards.
+ensure_report_image() {
+  local want built
+  want="$(engine_digest)"
+  built="$(image_engine_digest "$IMAGE_REPORT")"
+  if docker image inspect "$IMAGE_REPORT" >/dev/null 2>&1 &&
+     [ -n "$want" ] && [ "$built" = "$want" ]; then
+    return 0
+  fi
+  if docker image inspect "$IMAGE_REPORT" >/dev/null 2>&1; then
+    log "the reporting engine changed - rebuilding $IMAGE_REPORT ..."
+  else
+    log "building $IMAGE_REPORT ..."
+  fi
+  if docker build -q --label "kit.engine.sha256=$want" -t "$IMAGE_REPORT" \
+       -f "$DK_ROOT/report/Dockerfile" "$DK_ROOT/report" >/dev/null 2>&1; then
+    return 0
+  fi
+  # A rebuild can fail for reasons unrelated to the report - no network for the
+  # base image, say. An out-of-date engine still writes a report, so say so
+  # plainly rather than losing a scan that has already run.
+  if docker image inspect "$IMAGE_REPORT" >/dev/null 2>&1; then
+    warn "could not rebuild $IMAGE_REPORT - reporting with the previously built engine"
+    return 0
+  fi
+  return 1
+}
+
 run_report() { # sdir
   local sdir="$1"
+  ensure_report_image || die "could not build $IMAGE_REPORT"
   write_manifest "$sdir"
   docker run --rm \
     --security-opt no-new-privileges --cap-drop ALL \
@@ -841,7 +895,7 @@ cmd_init() {
            "$TPL_DIR/webscan" \
            "$REPORTS_DIR" "$WS_DIR/scans" "$LOGS_DIR"
   load_config
-  local ctx img dockerfile context
+  local ctx img dockerfile context lbl
   for ctx in nmap testssl pytools theharvester webscan report; do
     case "$ctx" in
       nmap)         img="$IMAGE_NMAP" ;;
@@ -859,7 +913,12 @@ cmd_init() {
       dockerfile="$TPL_DIR/$ctx/Dockerfile"; context="$TPL_DIR/$ctx"
     fi
     log "building $img ..."
-    if docker build -q -t "$img" -f "$dockerfile" "$context" >/dev/null 2>&1; then
+    # The aggregator is stamped with the digest of the aggregate.py it baked in,
+    # so a later scan can tell a current image from a stale one.
+    lbl=""
+    [ "$ctx" = "report" ] && lbl="kit.engine.sha256=$(engine_digest)"
+    if docker build -q ${lbl:+--label "$lbl"} -t "$img" \
+         -f "$dockerfile" "$context" >/dev/null 2>&1; then
       ok "built $img"
     else
       err "build failed for $img (see $dockerfile)"
@@ -1164,8 +1223,8 @@ cmd_report() {
   sdir="$(resolve_scan "${1:-}")" || return 1
   require_docker
   load_config
-  docker image inspect "$IMAGE_REPORT" >/dev/null 2>&1 \
-    || die "the aggregator image is missing - run: $0 init"
+  ensure_report_image \
+    || die "the aggregator image is missing and could not be built - run: $0 init"
   log "building the report set for $(basename "$sdir") ..."
   local rc=0
   run_report "$sdir" || rc=$?
@@ -1566,6 +1625,7 @@ Scope groups (each covered by several independent tools, correlated in the repor
   dns    records/subdomains dnsrecon + subfinder + theHarvester + Nmap + dnsx + dnstwist
 
 Folder layout (everything lives here):
+  bin/        this script - the only executable, same place as sastkit's
   config/     default + per-tool parameters - fine-tune freely
   tools/      one file per tool: its metadata and how it runs; plus wordlists
   templates/  Dockerfiles for the locally-built tool images

@@ -229,6 +229,56 @@ sk_image_present() {
   docker image inspect "$1" >/dev/null 2>&1
 }
 
+# The aggregator image bakes report/aggregate.py in at build time, so an image
+# that merely *exists* is not necessarily the reporting engine in this checkout:
+# edit aggregate.py and every later report is still written by the old copy.
+# That failure is silent — the scan succeeds, the numbers are right, and only
+# the part of the page the stale engine got wrong is missing. So the image
+# carries the digest of the file it was built from, and is rebuilt whenever the
+# two diverge. Nothing to rebuild in the common case; docker's layer cache makes
+# even the rebuild cheap.
+sk_engine_digest() {
+  local f="$SK_ROOT/report/aggregate.py"
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$f" | cut -d' ' -f1
+  else
+    sha256sum "$f" | cut -d' ' -f1
+  fi
+}
+
+sk_image_engine_digest() {
+  docker image inspect --format '{{index .Config.Labels "kit.engine.sha256"}}' \
+    "$1" 2>/dev/null
+}
+
+# Builds the aggregator image if it is missing or was built from a different
+# aggregate.py. Returns non-zero only if the image is unusable afterwards.
+sk_ensure_report_image() {
+  local img="$1" want built
+  want="$(sk_engine_digest)"
+  built="$(sk_image_engine_digest "$img")"
+  if sk_image_present "$img" && [ -n "$want" ] && [ "$built" = "$want" ]; then
+    return 0
+  fi
+  if sk_image_present "$img"; then
+    step "reporting engine changed — rebuilding $img"
+  else
+    step "building $img"
+  fi
+  if docker build -q --label "kit.engine.sha256=$want" -t "$img" \
+       -f "$SK_ROOT/report/Dockerfile" "$SK_ROOT/report" >/dev/null 2>&1; then
+    return 0
+  fi
+  # A rebuild can fail for reasons that have nothing to do with the report —
+  # no network for the base image, say. An out-of-date engine still writes a
+  # report, so say so plainly and carry on rather than losing the scan.
+  if sk_image_present "$img"; then
+    warn "could not rebuild $img — reporting with the previously built engine"
+    return 0
+  fi
+  return 1
+}
+
 sk_pull_image() {
   local img="$1"
   if sk_image_present "$img"; then

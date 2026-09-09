@@ -556,3 +556,18 @@ def test_the_interactive_report_renders_the_references(run):
     html = (out / "report.html").read_text()
     assert "r.references" in html
     assert "cve.org" in html
+
+
+def test_a_captured_response_cannot_end_the_interactive_script(run):
+    """A dynamic finding carries whole HTTP responses, and a real page contains
+    "</script>", "<!--" and "<script". Left unescaped those drive the HTML
+    tokeniser into script-data-escaped and then double-escaped state, where the
+    block's own closing tag stops closing it: the rest of the document is
+    swallowed as script text, nothing parses, and report.html renders the
+    summary cards above an empty findings table — which is exactly what
+    report-printable.html, having no script at all, does not do."""
+    _rc, out = run()
+    page = (out / "report.html").read_text()
+    body = page[page.index("<script>") + len("<script>"):page.index("</script>")]
+    for hazard in ("<!--", "<script", "</script"):
+        assert hazard not in body, f"{hazard!r} reaches the page unescaped"

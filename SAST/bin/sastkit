@@ -166,7 +166,12 @@ cmd_build() {
     step "building $image"
     # One image failing must not cost the other three — the tools whose images
     # did build are still worth having.
-    if docker build "${plat[@]+"${plat[@]}"}" -t "$image" -f "$dockerfile" "$ctx" \
+    # The aggregator is stamped with the digest of the aggregate.py it baked
+    # in, so a later scan can tell a current image from a stale one.
+    local lbl=()
+    [ "$name" = "report" ] && lbl=(--label "kit.engine.sha256=$(sk_engine_digest)")
+    if docker build "${plat[@]+"${plat[@]}"}" "${lbl[@]+"${lbl[@]}"}" \
+         -t "$image" -f "$dockerfile" "$ctx" \
          >"${TMPDIR:-/tmp}/sastkit-build-$name.log" 2>&1; then
       ok "$image"
     else
@@ -599,11 +604,7 @@ cmd_scan() {
 
   # ---- aggregate ---------------------------------------------------------
   info "Aggregating and correlating"
-  if ! sk_image_present "$IMG_REPORT"; then
-    warn "aggregator image missing — building it now"
-    docker build -q -t "$IMG_REPORT" -f "$SK_ROOT/report/Dockerfile" "$SK_ROOT/report" >/dev/null \
-      || die "could not build the aggregator image"
-  fi
+  sk_ensure_report_image "$IMG_REPORT" || die "could not build the aggregator image"
 
   docker run --rm --network none \
     --security-opt no-new-privileges --cap-drop ALL \
@@ -774,8 +775,7 @@ cmd_report() {
   fi
   sk_require_docker
 
-  sk_image_present "$IMG_REPORT" || \
-    docker build -q -t "$IMG_REPORT" -f "$SK_ROOT/report/Dockerfile" "$SK_ROOT/report" >/dev/null
+  sk_ensure_report_image "$IMG_REPORT" || die "could not build the aggregator image"
 
   docker run --rm --network none \
     --security-opt no-new-privileges --cap-drop ALL \

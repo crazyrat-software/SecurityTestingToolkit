@@ -41,7 +41,7 @@ overlap:
   report's tool-health table, and a failed tool puts a banner at the top of both
   editions. A scanner that silently contributed nothing is the most dangerous
   failure mode a pipeline like this has, so it is never hidden — and
-  `dastkit.sh selftest` exists to catch it before an engagement does.
+  `bin/dastkit.sh selftest` exists to catch it before an engagement does.
 
 ## Scope groups and tools
 
@@ -67,7 +67,7 @@ overlap:
 | [dnstwist](https://github.com/elceef/dnstwist) | `dnstwist` | dns | per domain | Registered look-alike domains — the infrastructure phishing runs from |
 | reverse DNS | `reverse` | dns | address, no domain | A PTR lookup, so "dns scope, IP target" is not an empty section |
 
-Every one of them is open source and free for commercial use. `./dastkit.sh
+Every one of them is open source and free for commercial use. `./bin/dastkit.sh
 tools` prints this table from the registry itself, so it cannot go stale.
 
 ---
@@ -81,8 +81,8 @@ still ships.
 
 ```bash
 git clone <this repo> dastkit && cd dastkit
-./dastkit.sh init      # build the local images, pull the public ones, verify each
-./dastkit.sh doctor    # check the host, the images and the tool registry
+./bin/dastkit.sh init      # build the local images, pull the public ones, verify each
+./bin/dastkit.sh doctor    # check the host, the images and the tool registry
 ```
 
 `init` builds six images from `templates/` and `report/`, pulls four more, and
@@ -97,7 +97,7 @@ safe — it is how you rebuild after editing a Dockerfile.
 Optionally put it on your PATH:
 
 ```bash
-ln -s "$PWD/dastkit.sh" /usr/local/bin/dastkit
+ln -s "$PWD/bin/dastkit.sh" /usr/local/bin/dastkit
 ```
 
 ### Before you scan anything
@@ -119,7 +119,7 @@ further, the shipped configuration does not.
 ## Use
 
 ```bash
-./dastkit.sh scan example.com
+./bin/dastkit.sh scan example.com
 ```
 
 That is the whole normal workflow. It is interactive by design, and walks
@@ -138,18 +138,18 @@ nothing.
 Non-interactive, for a scheduled run:
 
 ```bash
-./dastkit.sh scan example.com --auto                     # scope=web,email,dns, no recon
-./dastkit.sh scan example.com --scope web,email
-./dastkit.sh scan 203.0.113.10 --scope web,dns --domain example.com
-./dastkit.sh scan api.example.com --scope web --api-spec openapi.json
-./dastkit.sh scan example.com --hosts "www.example.com mail.example.com"
-./dastkit.sh scan example.com --auto --fail-on high --min-confidence 40
+./bin/dastkit.sh scan example.com --auto                     # scope=web,email,dns, no recon
+./bin/dastkit.sh scan example.com --scope web,email
+./bin/dastkit.sh scan 203.0.113.10 --scope web,dns --domain example.com
+./bin/dastkit.sh scan api.example.com --scope web --api-spec openapi.json
+./bin/dastkit.sh scan example.com --hosts "www.example.com mail.example.com"
+./bin/dastkit.sh scan example.com --auto --fail-on high --min-confidence 40
 ```
 
 Recon on its own, when you want to decide the scope yourself:
 
 ```bash
-./dastkit.sh recon example.com
+./bin/dastkit.sh recon example.com
 ```
 
 It prints the discovered hosts, writes them to `reports/<scan-id>/hosts.txt`,
@@ -161,11 +161,11 @@ A full scan of several hosts is measured in hours, mostly in ZAP and Nikto. The
 runner is a resumable task queue, so it does not have to be one sitting:
 
 ```bash
-./dastkit.sh list                 # every scan, with progress and PAUSED flags
-./dastkit.sh status               # the latest scan: metadata, task table, last log tail
-./dastkit.sh status scan-example-com-20260909-101500
-./dastkit.sh pause                # stop after the current task
-./dastkit.sh resume               # pick up where it stopped
+./bin/dastkit.sh list                 # every scan, with progress and PAUSED flags
+./bin/dastkit.sh status               # the latest scan: metadata, task table, last log tail
+./bin/dastkit.sh status scan-example-com-20260909-101500
+./bin/dastkit.sh pause                # stop after the current task
+./bin/dastkit.sh resume               # pick up where it stopped
 ```
 
 `pause` sets a flag the runner checks between tasks *and* while polling a
@@ -178,8 +178,8 @@ is only marked `done` once its output has been copied out of the container.
 ### Reports
 
 ```bash
-./dastkit.sh report               # re-render the latest scan
-./dastkit.sh report scan-example-com-20260909-101500
+./bin/dastkit.sh report               # re-render the latest scan
+./bin/dastkit.sh report scan-example-com-20260909-101500
 open reports/scan-example-com-20260909-101500/report.html
 ```
 
@@ -190,13 +190,13 @@ target, so it is safe to run repeatedly — and it is what you run after editing
 ### Housekeeping
 
 ```bash
-./dastkit.sh tools                # the registry: every tool and how it is planned
-./dastkit.sh doctor               # host, images, registry, wordlists, pin state
-./dastkit.sh config               # print every configuration file, annotated
-./dastkit.sh pin / unpin          # freeze the pulled images to digests, or float again
-./dastkit.sh selftest             # prove every web tool still finds things
-./dastkit.sh clean                # remove leftover dastkit containers
-./dastkit.sh clean <scan-id> --all   # containers AND that scan's data and report
+./bin/dastkit.sh tools                # the registry: every tool and how it is planned
+./bin/dastkit.sh doctor               # host, images, registry, wordlists, pin state
+./bin/dastkit.sh config               # print every configuration file, annotated
+./bin/dastkit.sh pin / unpin          # freeze the pulled images to digests, or float again
+./bin/dastkit.sh selftest             # prove every web tool still finds things
+./bin/dastkit.sh clean                # remove leftover dastkit containers
+./bin/dastkit.sh clean <scan-id> --all   # containers AND that scan's data and report
 ```
 
 `clean` without `--all` never deletes evidence.
@@ -326,7 +326,7 @@ that no link the kit *chooses* points anywhere but the hosts above.
 
 ```
 ┌── host (macOS or Linux) ────────────────────────────────────┐
-│  dastkit.sh — orchestration only, no scanner installed      │
+│  bin/dastkit.sh — orchestration only, no scanner installed  │
 └───────────────┬─────────────────────────────────────────────┘
                 │ docker run -d (one container per task, sequential)
 ┌───────────────▼─────────────────────────────────────────────┐
@@ -369,7 +369,7 @@ The aggregator is the one container that runs `--network none`: it reads files
 and needs nothing else, and the results directory is its only mount.
 
 Containers are named `dk-<scan-id>-<tool>-<host>`, which is what lets
-`dastkit.sh clean` find exactly its own leftovers and nothing else on your
+`bin/dastkit.sh clean` find exactly its own leftovers and nothing else on your
 Docker host.
 
 ---
@@ -411,12 +411,12 @@ tool_scope="web"           # probe | web | email | dns
 tool_gate="host"           # host | domain | nodomain | apispec
 tool_image="$IMAGE_WEBSCAN"
 tool_precision=70          # must match report/aggregate.py
-tool_desc="One line, shown by ./dastkit.sh tools"
+tool_desc="One line, shown by ./bin/dastkit.sh tools"
 
 tool_run() { ... }         # sdir host logf [args] -> 0 done, 1 failed, 3 paused, 5 skipped
 ```
 
-Nothing else in `dastkit.sh` knows any tool by name. The test suite then holds
+Nothing else in `bin/dastkit.sh` knows any tool by name. The test suite then holds
 you to the rest: the id has to be unique, the metadata block complete, the
 declared precision and category have to match what `report/aggregate.py`
 believes, and the tool has to appear in the table above.
@@ -428,7 +428,7 @@ believes, and the tool has to appear in the table above.
 Everything is in `config/`, as plain `KEY="value"` bash. `config/dastkit.conf`
 holds the global settings; each tool has its own annotated file under
 `config/web/`, `config/email/` or `config/dns/`. They are read at the start of
-every command, and `./dastkit.sh config` prints all of them with their comments.
+every command, and `./bin/dastkit.sh config` prints all of them with their comments.
 Precedence, lowest to highest: `config/dastkit.conf` → the per-tool files →
 `config/images.lock` (written by `pin`) → environment → CLI flags.
 
@@ -459,7 +459,7 @@ model can still be passed without editing any code.
 
 ### Images and pinning
 
-`./dastkit.sh pin` resolves the four pulled images to immutable digests and
+`./bin/dastkit.sh pin` resolves the four pulled images to immutable digests and
 writes `config/images.lock`, which is loaded on top of the config — so a re-scan
 of the same target months later runs the same scanner builds. `unpin` deletes
 the lock and floats again; `doctor` says which state you are in.
@@ -545,6 +545,16 @@ can be merged without reconciling two report formats first.
 someone deletes the static half from this copy because "we do not need it here",
 that is a failing test.
 
+`aggregate.py` is baked into the aggregator image at build time rather than
+bind-mounted, so the image, not the file, is what actually renders a report. An
+image built from an older `aggregate.py` therefore keeps writing older reports
+indefinitely, and does it silently — the scan succeeds and the counts are right,
+so only whatever that engine got wrong is missing from the page. The image is
+consequently labelled with the SHA-256 of the file it baked in
+(`kit.engine.sha256`), and `scan` and `report` rebuild it whenever the label and
+the file on disk disagree. Editing `report/aggregate.py` is enough; there is no
+`init` to remember. sastkit does the same thing with the same label.
+
 ## Comparison with sastkit
 
 | | sastkit | dastkit |
@@ -557,6 +567,7 @@ that is a failing test.
 | Interaction | One command, no prompts | Interactive scope / recon / plan prompts |
 | Interruption | Re-run it | Pause and resume a task queue |
 | Isolation risk | Inbound: the repo under test is untrusted input | Outbound: the target is a third party you can disrupt |
+| Entry point | `bin/sastkit` | `bin/dastkit.sh` — same place |
 | Tool registry | `tools/NN-<id>.sh` | `tools/NN-<id>.sh` — same shape |
 | Report | `report/aggregate.py` | the same file |
 | Extra output | SARIF from each tool, an SBOM | Every tool's raw output, kept |

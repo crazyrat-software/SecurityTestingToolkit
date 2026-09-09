@@ -39,7 +39,7 @@ chmod +x "$TMP/bin/docker"
 PATH="$TMP/bin:$PATH"
 export DK_DOCKER_LOG="$TMP/docker.log"
 
-DK_SOURCE_ONLY=1 . "$ROOT/dastkit.sh"
+DK_SOURCE_ONLY=1 . "$ROOT/bin/dastkit.sh"
 load_config
 PAUSE_FLAG=""
 
@@ -105,11 +105,11 @@ suite "the selftest's assertions are actually able to run"
 # They are fed to the container on stdin. Without -i docker does not attach it,
 # `python3 -` reads EOF, runs an empty program and exits 0 — and the selftest
 # reports success having asserted nothing. That happened; this is the guard.
-assert_contains "$(grep -n 'docker run --rm -i' "$ROOT/dastkit.sh")" "docker run --rm -i" \
+assert_contains "$(grep -n 'docker run --rm -i' "$ROOT/bin/dastkit.sh")" "docker run --rm -i" \
   "the assertion container attaches stdin"
-assert_contains "$(cat "$ROOT/dastkit.sh")" "SELFTEST-VERDICT: pass" \
+assert_contains "$(cat "$ROOT/bin/dastkit.sh")" "SELFTEST-VERDICT: pass" \
   "and prints a verdict the shell can check for"
-assert_contains "$(cat "$ROOT/dastkit.sh")" "the assertions never ran" \
+assert_contains "$(cat "$ROOT/bin/dastkit.sh")" "the assertions never ran" \
   "so that producing no verdict at all is itself a failure"
 
 suite "the manifest tells the shared aggregator which kit wrote the directory"
