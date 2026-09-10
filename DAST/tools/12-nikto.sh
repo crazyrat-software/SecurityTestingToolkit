@@ -20,6 +20,9 @@ tool_run() {
   [ -n "$NIKTO_TUNING" ] && tuning="-Tuning $NIKTO_TUNING"
   for url in $(web_targets_for "$sdir" "$host"); do
     i=$((i + 1))
+    # Throttle: a gap before every URL after the first - NIKTO_PAUSE only
+    # spaces out tests within one run, not the separate runs in this loop.
+    [ "$i" -gt 1 ] && [ "${WEB_TARGET_DELAY:-0}" != "0" ] && sleep "$WEB_TARGET_DELAY"
     name="dk-$SI-nikto-$host-$i"
     log "nikto scan: $url"
     rc=0

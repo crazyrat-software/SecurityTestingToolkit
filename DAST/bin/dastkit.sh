@@ -111,6 +111,10 @@ load_config() {
   : "${MAX_WEB_TARGETS:=4}"
   : "${RECON_MAX_HOSTS:=10}"
   : "${PAUSE_ON_FAIL:=0}"
+  # Throttling / WAF evasion. See apply_throttle_profile below.
+  : "${THROTTLE:=0}"
+  : "${TASK_DELAY:=0}"
+  : "${WEB_TARGET_DELAY:=0}"
   # Container profile, applied to every tool. See docker_run for why.
   : "${DK_MEMORY:=2g}"
   : "${DK_CPUS:=2}"
@@ -131,9 +135,12 @@ load_config() {
   : "${TMO_RECON:=900}"
   : "${ZAP_SPIDER_MINS:=15}"
   : "${ZAP_EXTRA_ARGS:=-I}"
+  : "${ZAP_THREADS_PER_HOST:=}"  # empty = ZAP's own default; "1" serializes requests to the host (throttle)
+  : "${ZAP_DELAY_MS:=0}"         # ms the active scanner waits between requests, 0 = off (throttle)
   : "${NUCLEI_TAGS:=vuln,exposure,misconfig,tech}"
   : "${NUCLEI_SEVERITY:=info,low,medium,high,critical}"
   : "${NUCLEI_CONCURRENCY:=10}"
+  : "${NUCLEI_RATE_LIMIT:=150}"  # max requests/second, nuclei's own default (throttle)
   : "${NUCLEI_TIMEOUT:=10}"
   : "${NUCLEI_RETRIES:=1}"
   : "${NUCLEI_EXTRA_ARGS:=}"
@@ -161,6 +168,7 @@ load_config() {
   : "${NIKTO_EXTRA_ARGS:=}"
   : "${TMO_WHATWEB:=300}"
   : "${WHATWEB_AGGRESSION:=1}"   # 1=stealthy (throttle); 3=aggressive
+  : "${WHATWEB_WAIT:=0}"         # seconds between requests, 0 = off (throttle)
   : "${WHATWEB_EXTRA_ARGS:=}"
   : "${TMO_WAFW00F:=300}"
   : "${WAFW00F_EXTRA_ARGS:=}"
@@ -181,6 +189,30 @@ load_config() {
   : "${SWAKS_EXTRA_ARGS:=}"
   PROBE_PORTS="$WEB_PORTS,$EMAIL_PORTS"
   apply_env_overrides
+  [ "${THROTTLE:-0}" = "1" ] && apply_throttle_profile
+}
+
+# THROTTLE=1 (config file, or `scan --throttle`, which sets it and re-applies
+# this after load_config the same way it re-applies --network/--fail-on/etc.)
+# pins every rate/delay knob below to a conservative fixed value, overriding
+# whatever the config files said. It trades scan speed for a much lower chance
+# of a WAF, IPS or plain rate-limiter cutting the scan off partway through -
+# see the "Throttling / WAF evasion" block in config/dastkit.conf. It is a
+# blunt, scan-wide switch; the same variables can be tuned individually
+# instead, in dastkit.conf and each tool's file under config/web/.
+apply_throttle_profile() {
+  log "throttle: WAF-friendly profile applied for this run"
+  TASK_DELAY=5             # between every task in the queue, any scope
+  WEB_TARGET_DELAY=3       # between per-URL requests inside one web tool's task
+  ZAP_THREADS_PER_HOST=1
+  ZAP_DELAY_MS=250
+  NUCLEI_CONCURRENCY=5
+  NUCLEI_RATE_LIMIT=20
+  NIKTO_PAUSE=2
+  WHATWEB_AGGRESSION=1
+  WHATWEB_WAIT=2
+  DNSX_RATELIMIT=10
+  CHECKDMARC_WAIT=2
 }
 
 # Must run before any config file is sourced - see load_config.
@@ -798,6 +830,7 @@ run_loop() { # sdir
   [ -f "$PAUSE_FLAG" ] && rm -f "$PAUSE_FLAG"
   trap on_signal INT TERM
   local line id group tool host toolfile args logf rc
+  local first_task=1
   while :; do
     line="$(awk -F'\t' '$2=="pending"{print; exit}' "$sdir/tasks.tsv" 2>/dev/null)"
     [ -n "$line" ] || break
@@ -806,6 +839,13 @@ run_loop() { # sdir
       trap - INT TERM
       return 10
     fi
+    # Throttle: a gap between tasks, not just within one, since a WAF/IPS can
+    # rate-limit on the whole scan's request burst rather than any one tool's.
+    if [ "$first_task" -eq 0 ] && [ "${TASK_DELAY:-0}" != "0" ]; then
+      log "throttle: waiting ${TASK_DELAY}s before the next task"
+      sleep "$TASK_DELAY"
+    fi
+    first_task=0
     id="$(printf '%s' "$line" | cut -f1)"
     group="$(printf '%s' "$line" | cut -f3)"
     tool="$(printf '%s' "$line" | cut -f4)"
@@ -969,7 +1009,7 @@ verify_tools() {
 }
 
 cmd_scan() {
-  local target="" scope="" hosts_extra="" domain="" auto=0
+  local target="" scope="" hosts_extra="" domain="" auto=0 flag_throttle=0
   DK_NETWORK="${DK_NETWORK:-}"; DK_FAIL_ON="${DK_FAIL_ON:-none}"
   DK_MIN_CONFIDENCE="${DK_MIN_CONFIDENCE:-0}"; DK_DEBUG="${DK_DEBUG:-0}"
   while [ $# -gt 0 ]; do
@@ -982,6 +1022,7 @@ cmd_scan() {
       --network)  shift; DK_NETWORK="${1:-}" ;;
       --fail-on)  shift; DK_FAIL_ON="${1:-none}" ;;
       --min-confidence) shift; DK_MIN_CONFIDENCE="${1:-0}" ;;
+      --throttle) flag_throttle=1 ;;
       --debug)    DK_DEBUG=1 ;;
       -h|--help)  usage; return 0 ;;
       -*)         die "unknown option: $1 (see: $0 help)" ;;
@@ -989,7 +1030,7 @@ cmd_scan() {
     esac
     shift
   done
-  [ -n "$target" ] || die "usage: $0 scan <IP|domain> [--scope web,email,dns] [--hosts \"h1 h2\"] [--domain d] [--api-spec spec.json] [--auto]"
+  [ -n "$target" ] || die "usage: $0 scan <IP|domain> [--scope web,email,dns] [--hosts \"h1 h2\"] [--domain d] [--api-spec spec.json] [--auto] [--throttle]"
   validate_target "$target" || die "invalid target: $target (expected an IP address or domain)"
   require_docker
   # Flags outrank the config files, so anything set on the command line is
@@ -1001,6 +1042,9 @@ cmd_scan() {
   [ "$flag_fail" != "none" ] && DK_FAIL_ON="$flag_fail"
   [ "$flag_conf" != "0" ] && DK_MIN_CONFIDENCE="$flag_conf"
   [ "$flag_debug" = "1" ] && DK_DEBUG=1
+  # THROTTLE=1 in dastkit.conf already applied the profile inside load_config;
+  # only re-apply here if --throttle asked for it and the config didn't.
+  [ "$flag_throttle" = "1" ] && [ "${THROTTLE:-0}" != "1" ] && { THROTTLE=1; apply_throttle_profile; }
   case "$DK_FAIL_ON" in
     none|info|low|medium|high|critical) : ;;
     *) die "invalid --fail-on: $DK_FAIL_ON (none|info|low|medium|high|critical)" ;;
@@ -1617,6 +1661,8 @@ scan options:
                             (none|info|low|medium|high|critical)
   --min-confidence <n>      suppress single-source findings scoring below n (0-100)
   --network <name>          attach every tool container to this docker network
+  --throttle                WAF-friendly profile: delay between tasks and per-
+                            request, lower concurrency (see THROTTLE in config)
   --debug                   print every docker command line
 
 Scope groups (each covered by several independent tools, correlated in the report):

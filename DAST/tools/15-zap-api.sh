@@ -25,9 +25,17 @@ tool_run() {
   local wrk="$sdir/zapwrk"
   mkdir -p "$wrk"
   chmod 0777 "$wrk" 2>/dev/null || true
+  # Throttle: same -z config as the full scan (10-zap.sh) - see there for why
+  # it is built as an array element rather than a plain word-split string.
+  local -a zopt=()
+  local zcfg=""
+  [ -n "${ZAP_THREADS_PER_HOST:-}" ] && zcfg="-config scanner.threadPerHost=$ZAP_THREADS_PER_HOST"
+  [ "${ZAP_DELAY_MS:-0}" != "0" ] && zcfg="${zcfg:+$zcfg }-config scanner.delayInMs=$ZAP_DELAY_MS"
+  [ -n "$zcfg" ] && zopt=(-z "$zcfg")
   docker_run "$name" "$IMAGE_ZAP" "$TMO_ZAP" "-v $wrk:/zap/wrk:rw -v $spec:/zap/wrk/api-spec:ro" "$sdir/$logf" \
     zap-api-scan.py -t /zap/wrk/api-spec -f openapi -I \
-    -J "zap-$host-api.json" -x "zap-$host-api.xml" -r "zap-$host-api.html" || rc=$?
+    -J "zap-$host-api.json" -x "zap-$host-api.xml" -r "zap-$host-api.html" \
+    ${zopt[@]+"${zopt[@]}"} || rc=$?
   [ "$rc" = "$RC_PAUSE" ] && { docker_cleanup "$name"; return 3; }
   for ext in json xml html; do
     [ -f "$wrk/zap-$host-api.$ext" ] && cp -f "$wrk/zap-$host-api.$ext" "$sdir/raw/zap-$host-api.$ext"

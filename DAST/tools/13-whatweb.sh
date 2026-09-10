@@ -20,10 +20,12 @@ tool_run() {
   local name url i=0 rc found=0
   for url in $(web_targets_for "$sdir" "$host"); do
     i=$((i + 1))
+    [ "$i" -gt 1 ] && [ "${WEB_TARGET_DELAY:-0}" != "0" ] && sleep "$WEB_TARGET_DELAY"
     name="dk-$SI-whatweb-$host-$i"
     rc=0
     docker_run "$name" "$IMAGE_WEBSCAN" "$TMO_WHATWEB" "" "$sdir/$logf.$i" \
       whatweb -a "$WHATWEB_AGGRESSION" -t 1 --quiet --no-errors \
+      --wait="$WHATWEB_WAIT" \
       --log-json="/tmp/whatweb-$i.json" $WHATWEB_EXTRA_ARGS "$url" || rc=$?
     [ "$rc" = "$RC_PAUSE" ] && { docker_cleanup "$name"; return 3; }
     docker_fetch "$name" "/tmp/whatweb-$i.json" "$sdir/raw/whatweb-$host-$i.json"

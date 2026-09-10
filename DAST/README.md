@@ -144,6 +144,7 @@ Non-interactive, for a scheduled run:
 ./bin/dastkit.sh scan api.example.com --scope web --api-spec openapi.json
 ./bin/dastkit.sh scan example.com --hosts "www.example.com mail.example.com"
 ./bin/dastkit.sh scan example.com --auto --fail-on high --min-confidence 40
+./bin/dastkit.sh scan example.com --scope web --throttle   # WAF-friendly: see below
 ```
 
 Recon on its own, when you want to decide the scope yourself:
@@ -174,6 +175,41 @@ end of its half-hour timeout. `Ctrl+C` in the scan's own terminal does the same
 immediately: the container is stopped, the interrupted task is put back to
 `pending`, and the scan is left resumable. Nothing is lost either way — a task
 is only marked `done` once its output has been copied out of the container.
+
+### Throttling: getting a scan past a WAF
+
+A WAF/IPS in front of a target almost always blocks on request rate or burst
+pattern, not on payload — so the surest way to let a scan finish instead of
+getting cut off (or silently null-routed) partway through is to slow it down.
+
+```bash
+./bin/dastkit.sh scan example.com --scope web --throttle
+```
+
+`--throttle` (same as setting `THROTTLE="1"` in `config/dastkit.conf`, if you
+want it on by default) pins every rate/delay knob to a conservative fixed
+value for the whole scan, in `apply_throttle_profile()` in `bin/dastkit.sh`:
+
+| Knob | What it paces |
+|---|---|
+| `TASK_DELAY` | Gap between every task in the queue, any scope — the scan's own overall burst rate |
+| `WEB_TARGET_DELAY` | Gap between per-URL runs inside one web tool's task (zap/nikto/whatweb/wafw00f loop over each discovered URL) |
+| `ZAP_THREADS_PER_HOST`, `ZAP_DELAY_MS` | Threads and per-request delay in ZAP's own active scanner |
+| `NUCLEI_CONCURRENCY`, `NUCLEI_RATE_LIMIT` | Concurrent templates and requests/second |
+| `NIKTO_PAUSE`, `WHATWEB_AGGRESSION`, `WHATWEB_WAIT` | Delay between Nikto's tests; WhatWeb's aggression and per-request wait |
+| `DNSX_RATELIMIT`, `CHECKDMARC_WAIT` | DNS query rate (dns scope) and delay between checkdmarc's lookups (email scope) |
+
+Every one of these is also a normal config value (`config/dastkit.conf` for
+`TASK_DELAY`/`WEB_TARGET_DELAY`, the tool's own file under `config/web/` for
+the rest) — set it directly for finer control than the `--throttle` preset
+gives you, without touching the others. `--throttle` is a blunt, scan-wide
+switch for when you just want it to get through.
+
+Slower is not a guarantee: fingerprinting, payload shape and IP reputation can
+still trip a WAF regardless of pace. `wafw00f` (see `config/web/wafw00f.conf`)
+runs first for exactly this reason — its report on what is in front of the
+target is the context for reading every other web finding, including a
+suspiciously empty one.
 
 ### Reports
 
@@ -443,11 +479,14 @@ The settings you will actually reach for:
 | `TMO_*` | `dastkit.conf` | Per-task wall-clock limits; raise `TMO_ZAP` for a large application |
 | `DK_MEMORY`, `DK_CPUS`, `DK_PIDS` | `dastkit.conf` | The container ceiling every tool runs under |
 | `DK_FAIL_ON`, `DK_MIN_CONFIDENCE` | `dastkit.conf` | Report gating, same as the flags |
+| `THROTTLE` | `dastkit.conf` | `1` = apply the WAF-friendly profile to every scan by default, same as `--throttle` |
+| `TASK_DELAY`, `WEB_TARGET_DELAY` | `dastkit.conf` | **Throttle** — gap between tasks, and between a web tool's per-URL runs (see [Throttling](#throttling-getting-a-scan-past-a-waf)) |
 | `ZAP_SPIDER_MINS` | `web/zap.conf` | Crawl budget before the active scan begins |
+| `ZAP_THREADS_PER_HOST`, `ZAP_DELAY_MS` | `web/zap.conf` | **Throttle** — active-scan thread count and per-request delay |
 | `NUCLEI_TAGS`, `NUCLEI_SEVERITY` | `web/nuclei.conf` | Which templates run at all |
-| `NUCLEI_CONCURRENCY` | `web/nuclei.conf` | **Throttle.** Lower it for production targets |
+| `NUCLEI_CONCURRENCY`, `NUCLEI_RATE_LIMIT` | `web/nuclei.conf` | **Throttle.** Lower them for production targets |
 | `NIKTO_PAUSE`, `NIKTO_MAXTIME` | `web/nikto.conf` | **Throttle** and hard cap per host |
-| `WHATWEB_AGGRESSION` | `web/whatweb.conf` | `1` stealthy (default), `3` aggressive |
+| `WHATWEB_AGGRESSION`, `WHATWEB_WAIT` | `web/whatweb.conf` | `1` stealthy (default), `3` aggressive; **throttle** delay between requests |
 | `USERENUM_WORDLIST` | `email/userenum.conf` | Candidate usernames for mail enumeration |
 | `DNSRECON_TYPES` | `dns/dnsrecon.conf` | Which record types get a task each |
 | `DNSRECON_WORDLIST` | `dns/dnsrecon.conf` | Subdomain brute list, or `builtin` for the packaged top-1M |

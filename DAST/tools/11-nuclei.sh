@@ -24,6 +24,7 @@ tool_run() {
   docker_run "$name" "$IMAGE_NUCLEI" "$TMO_NUCLEI" "" "$sdir/$logf" \
     ${uargs[@]+"${uargs[@]}"} \
     -tags "$NUCLEI_TAGS" -severity "$NUCLEI_SEVERITY" -c "$NUCLEI_CONCURRENCY" \
+    -rl "$NUCLEI_RATE_LIMIT" \
     -timeout "$NUCLEI_TIMEOUT" -retries "$NUCLEI_RETRIES" \
     -jle /tmp/nuclei.jsonl $NUCLEI_EXTRA_ARGS || rc=$?
   [ "$rc" = "$RC_PAUSE" ] && { docker_cleanup "$name"; return 3; }
