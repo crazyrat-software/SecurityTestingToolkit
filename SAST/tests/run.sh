@@ -30,7 +30,7 @@ if [ "$what" = "all" ] || [ "$what" = "python" ]; then
     printf '  ! pytest is not installed — skipping the aggregator tests\n'
     printf '    pip install pytest    (or: python3 -m venv .venv && .venv/bin/pip install pytest)\n'
     # Syntax alone is still worth checking when the suite cannot run.
-    python3 -m py_compile "$TEST_DIR/../report/aggregate.py" || rc=1
+    python3 -m py_compile "$TEST_DIR/../aggregator/aggregate.py" || rc=1
   fi
 fi
 

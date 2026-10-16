@@ -49,7 +49,7 @@ pin: ## Pin every image to a digest, for reproducible scans
 	./bin/sastkit pin
 
 .PHONY: unpin
-unpin: ## Drop the pins and float back to config/images.tags
+unpin: ## Drop the pins and float back to config/sastkit.conf
 	./bin/sastkit unpin
 
 .PHONY: clean
@@ -67,7 +67,7 @@ check: lint test ## Lint and test — what CI runs on every push
 lint: ## Syntax-check every source file in the toolkit
 	@for f in bin/sastkit lib/*.sh tools/*.sh tests/run.sh tests/shell/*.sh; do \
 	   bash -n "$$f" || exit 1; done
-	@python3 -m py_compile report/aggregate.py
+	@python3 -m py_compile aggregator/aggregate.py
 	@command -v shellcheck >/dev/null && \
 	 shellcheck -S warning bin/sastkit lib/*.sh tools/*.sh tests/run.sh tests/shell/*.sh || \
 	 echo "  (shellcheck not installed — skipped)"

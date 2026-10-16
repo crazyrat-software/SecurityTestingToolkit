@@ -53,6 +53,15 @@ assert_ne "/tmp/evil" "$(load_repo_conf 'SK_REPORTS_DIR=/tmp/evil' SK_REPORTS_DI
 assert_ne "/tmp/evil" "$(load_repo_conf 'SK_RESULTS=/tmp/evil' SK_RESULTS)" \
   "SK_RESULTS is refused"
 
+# What a report shows is the operator's decision, not the repository's: a repo
+# that could pick its own reporting severities could report itself clean.
+assert_ne "critical" "$(load_repo_conf 'SK_REPORT_SEVERITIES=critical' SK_REPORT_SEVERITIES)" \
+  "SK_REPORT_SEVERITIES is refused (a repo cannot narrow its own report)"
+assert_ne "0" "$(load_repo_conf 'SK_REPORT_REDACT_SECRETS=0' SK_REPORT_REDACT_SECRETS)" \
+  "SK_REPORT_REDACT_SECRETS is refused (a repo cannot unmask secrets in the report)"
+assert_ne "attacker/image:latest" "$(load_repo_conf 'IMG_GITLEAKS=attacker/image:latest' IMG_GITLEAKS)" \
+  "IMG_GITLEAKS is refused"
+
 # Sending discovered credentials to their providers is an outbound disclosure;
 # the repository does not get to decide that for the operator.
 assert_ne "1" "$(load_repo_conf 'SK_TRUFFLEHOG_VERIFY=1' SK_TRUFFLEHOG_VERIFY)" \
@@ -78,6 +87,21 @@ assert_eq "40" "$(load_repo_conf 'SK_MIN_CONFIDENCE=40' SK_MIN_CONFIDENCE)" \
 for key in $SK_CONFIG_ALLOW_FROM_REPO; do
   assert_eq "probe-value" "$(load_repo_conf "$key=probe-value" "$key")" \
     "allowlisted $key is accepted"
+done
+
+suite "one central config file"
+
+assert_ok "config/sastkit.conf exists" -- test -f "$SK_ROOT/config/sastkit.conf"
+assert_fails "there is no second hand-edited config file" -- test -e "$SK_ROOT/config/images.tags"
+extra="$(ls "$SK_ROOT/config" | grep -v -e '^sastkit.conf$' -e '^images.lock$' || true)"
+assert_eq "" "$extra" "config/ holds nothing but sastkit.conf (and the generated images.lock)"
+
+# Every SK_ setting the code reads with a default has to be documented, with its
+# value, in the one file — otherwise it is a hidden knob.
+for key in SK_REPORTS_DIR SK_TIMESTAMP_FORMAT SK_REPORT_SEVERITIES SK_REPORT_FULL \
+           SK_REPORT_CONTEXT_LINES SK_REPORT_MAX_SNIPPET_LINES SK_REPORT_REDACT_SECRETS \
+           SK_SEMGREP_RULES SK_TRIVY_SCANNERS SK_TRUFFLEHOG_VERIFY SK_PIDS_LIMIT; do
+  assert_ok "$key is set in config/sastkit.conf" -- grep -q "^$key=" "$SK_ROOT/config/sastkit.conf"
 done
 
 suite "config parsing: values are data, never code"

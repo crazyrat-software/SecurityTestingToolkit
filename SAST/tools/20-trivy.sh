@@ -27,7 +27,7 @@ tool_run() {
   sk_docker_run "$SK_CN" "$tool_net" "$cache" /cache "$tool_image" \
     --cache-dir /cache \
     fs /src \
-      --scanners vuln,secret,misconfig,license \
+      --scanners "${SK_TRIVY_SCANNERS:-vuln,secret,misconfig,license}" \
       --format json --output /out/trivy.json \
       --exit-code 0 --quiet --no-progress \
       $dbflags $skips

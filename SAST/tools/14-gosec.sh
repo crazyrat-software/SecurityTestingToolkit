@@ -5,7 +5,7 @@
 tool_id="gosec"
 tool_name="gosec"
 tool_category="sast"
-tool_image="$IMG_GO"
+tool_image="$IMG_GOSEC"
 tool_langs="go"
 tool_net=1   # go/packages may need to resolve modules from the proxy
 tool_precision=65
@@ -20,8 +20,13 @@ tool_run() {
   local d
   for d in $SK_EXCLUDES; do excl="$excl -exclude-dir=$d"; done
 
+  # The vendor image's entrypoint is a wrapper written for GitHub Actions that
+  # re-splits its arguments through the shell; call the binary directly.
+  SK_ENTRYPOINT=/bin/gosec
+  export SK_ENTRYPOINT
+
   # gosec cannot write next to a read-only source tree, so everything goes to /out.
   # shellcheck disable=SC2086
   sk_docker_run "$SK_CN" "$tool_net" "$cache" /gomodcache "$tool_image" \
-    gosec -fmt sarif -out /out/gosec.sarif -no-fail -quiet $excl ./...
+    -fmt sarif -out /out/gosec.sarif -no-fail -quiet $excl ./...
 }

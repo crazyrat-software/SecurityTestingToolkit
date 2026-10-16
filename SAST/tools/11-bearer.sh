@@ -7,6 +7,7 @@ tool_id="bearer"
 tool_name="Bearer"
 tool_category="sast"
 tool_image="$IMG_BEARER"
+sk_bearer_vendor_image_runs || tool_image="$IMG_BEARER_LOCAL"
 tool_langs="python javascript typescript ruby java php go"
 tool_net=1
 tool_precision=70
@@ -16,6 +17,9 @@ tool_run() {
   local cache; cache="$(sk_cache_volume bearer)"
   SK_ENV_ARGS="BEARER_DISABLE_VERSION_CHECK=true"
   export SK_ENV_ARGS
+  # The image runs as an unprivileged `runuser` that cannot write to /out.
+  SK_RUN_USER=0
+  export SK_RUN_USER
 
   local skips=""
   local d

@@ -5,7 +5,7 @@
 tool_id="brakeman"
 tool_name="Brakeman"
 tool_category="sast"
-tool_image="$IMG_RUBY"
+tool_image="$IMG_BRAKEMAN"
 tool_langs="rails"
 tool_net=0
 tool_precision=70
@@ -13,7 +13,7 @@ tool_desc="Ruby on Rails static analysis"
 
 tool_run() {
   sk_docker_run "$SK_CN" "$tool_net" "" "" "$tool_image" \
-    brakeman -p /src \
+    -p /src \
       -f sarif -o /out/brakeman.sarif \
       --force-scan --no-exit-on-warn --no-exit-on-error --no-progress
 }

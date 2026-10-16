@@ -1,6 +1,6 @@
 """Shared fixtures for the aggregator tests.
 
-`report/aggregate.py` is not a package and has no importable name — it is
+`aggregator/aggregate.py` is not a package and has no importable name — it is
 COPYied into its own image and run as a script. Loading it by path here keeps it
 that way: the tests exercise exactly the file that ships, with no packaging
 scaffolding invented purely to make it testable.
@@ -18,7 +18,7 @@ FIXTURE_RAW = Path(__file__).resolve().parent / "fixtures" / "raw"
 
 
 def _load_aggregate():
-    path = ROOT / "report" / "aggregate.py"
+    path = ROOT / "aggregator" / "aggregate.py"
     spec = importlib.util.spec_from_file_location("sastkit_aggregate", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules["sastkit_aggregate"] = module

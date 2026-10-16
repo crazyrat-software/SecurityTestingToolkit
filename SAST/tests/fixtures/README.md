@@ -1,6 +1,6 @@
 # Test fixtures
 
-`raw/` is a hand-written stand-in for a `reports/<repo>/raw/` directory, small
+`raw/` is a hand-written stand-in for a `reports/<repo>/<timestamp>/raw/` directory, small
 enough to read in one sitting and shaped to exercise the cases correlation
 actually turns on:
 

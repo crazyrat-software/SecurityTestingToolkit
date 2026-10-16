@@ -2,7 +2,7 @@
 # .github/workflows/security.yml there and point the second checkout at wherever
 # you host sastkit.
 #
-# Results land in the sastkit checkout under reports/<repository-name>/, never in
+# Results land in <SK_REPORTS_DIR>/<repository-name>/<timestamp>/, never in
 # the repository under test — SK_REPORTS_DIR pins them somewhere predictable so
 # the upload steps below know where to look.
 name: security
@@ -58,8 +58,9 @@ jobs:
             --min-confidence 40 \
             --parallel 4
 
-      # `sastkit path` prints where the results actually went, which is the only
-      # thing that stays correct if the layout ever changes.
+      # `sastkit path` prints the run this job just wrote (the newest one under the
+      # repository's name), which is the only thing that stays correct if the
+      # layout ever changes.
       - name: Locate the results
         id: results
         if: always()
@@ -69,7 +70,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@v3
         if: always()
         with:
-          sarif_file: ${{ steps.results.outputs.dir }}/sastkit.sarif
+          sarif_file: ${{ steps.results.outputs.dir }}/findings/sastkit.sarif
           checkout_path: ${{ github.workspace }}/repo
           category: sastkit
 
@@ -80,8 +81,10 @@ jobs:
           name: sastkit-report
           path: |
             ${{ steps.results.outputs.dir }}/report.html
-            ${{ steps.results.outputs.dir }}/summary.md
-            ${{ steps.results.outputs.dir }}/findings.json
+            ${{ steps.results.outputs.dir }}/report-printable.html
+            ${{ steps.results.outputs.dir }}/report-full.html
+            ${{ steps.results.outputs.dir }}/findings/summary.md
+            ${{ steps.results.outputs.dir }}/findings/findings.json
             ${{ steps.results.outputs.dir }}/raw/sbom.cdx.json
           retention-days: 30
 
@@ -89,7 +92,7 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: marocchino/sticky-pull-request-comment@v2
         with:
-          path: ${{ steps.results.outputs.dir }}/summary.md
+          path: ${{ steps.results.outputs.dir }}/findings/summary.md
 
       - name: Fail if the gate failed
         if: steps.scan.outcome == 'failure'

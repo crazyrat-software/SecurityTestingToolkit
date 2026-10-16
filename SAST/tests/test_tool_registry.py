@@ -10,6 +10,10 @@ These tests are that missing link.
 import re
 from pathlib import Path
 
+# Built here, so there is no registry digest to pin. IMG_BANDIT_BASE is not in
+# this set: it is the vendor image the bandit build starts from, and is pinned.
+LOCAL_IMAGES = ("IMG_BANDIT", "IMG_REPORT", "IMG_BEARER_LOCAL")
+
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -75,10 +79,10 @@ def test_the_precision_matches_the_aggregators(ag, name, tool_id):
 def test_every_tool_image_is_defined(name, tool_id):
     """An undefined IMG_ variable expands to empty and `docker run ""` fails
     with a message that names nothing useful."""
-    tags = (ROOT / "config" / "images.tags").read_text()
+    tags = (ROOT / "config" / "sastkit.conf").read_text()
     image_var = ALL_META[name]["tool_image"].lstrip("$")
     assert re.search(rf'^{re.escape(image_var)}=', tags, re.M), \
-        f"{tool_id} uses {image_var}, which config/images.tags does not define"
+        f"{tool_id} uses {image_var}, which config/sastkit.conf does not define"
 
 
 @pytest.mark.parametrize("name", sorted(ALL_META))
@@ -150,10 +154,10 @@ def test_the_lock_file_pins_every_upstream_image():
     if not lock_path.is_file():
         pytest.skip("this checkout floats; nothing to verify")
     lock = lock_path.read_text()
-    tags = (ROOT / "config" / "images.tags").read_text()
+    tags = (ROOT / "config" / "sastkit.conf").read_text()
 
     upstream = [v for v in re.findall(r'^(IMG_\w+)=', tags, re.M)
-                if v not in ("IMG_PYTHON", "IMG_GO", "IMG_RUBY", "IMG_REPORT")]
+                if v not in LOCAL_IMAGES]
     for var in upstream:
         match = re.search(rf'^{var}="([^"]+)"', lock, re.M)
         assert match, f"{var} is not pinned in config/images.lock"
@@ -166,19 +170,19 @@ def test_locally_built_images_are_not_in_the_lock_file():
     if not lock_path.is_file():
         pytest.skip("this checkout floats")
     lock = lock_path.read_text()
-    for var in ("IMG_PYTHON", "IMG_GO", "IMG_RUBY", "IMG_REPORT"):
+    for var in LOCAL_IMAGES:
         assert not re.search(rf'^{var}=', lock, re.M), f"{var} cannot be digest-pinned"
 
 
-def test_pins_never_lose_an_image_the_tags_file_declares():
+def test_pins_never_lose_an_image_the_config_declares():
     """`sastkit pin` enumerates SK_UPSTREAM_IMAGES rather than reading the tags
     file, so the two can silently drift out of step."""
     sastkit = (ROOT / "bin" / "sastkit").read_text()
     declared = re.search(r'SK_UPSTREAM_IMAGES="(.*?)"', sastkit, re.S)
     assert declared, "bin/sastkit no longer declares SK_UPSTREAM_IMAGES"
     listed = {w for w in declared.group(1).split() if w.startswith("IMG_")}
-    tags = (ROOT / "config" / "images.tags").read_text()
+    tags = (ROOT / "config" / "sastkit.conf").read_text()
     upstream = {v for v in re.findall(r'^(IMG_\w+)=', tags, re.M)
-                if v not in ("IMG_PYTHON", "IMG_GO", "IMG_RUBY", "IMG_REPORT")}
+                if v not in LOCAL_IMAGES}
     assert listed == upstream, \
         f"pin would miss {upstream - listed} and invent {listed - upstream}"

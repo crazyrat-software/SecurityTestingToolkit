@@ -1,0 +1,13 @@
+# Bandit with SARIF output.
+#
+# PyCQA's own image is the base, so bandit itself is exactly what the vendor
+# ships. That image installs bandit without its `sarif` extra, so `-f sarif`
+# fails; this adds only the two packages that extra pulls in.
+ARG BASE=ghcr.io/pycqa/bandit/bandit:latest
+FROM ${BASE}
+
+RUN pip install --no-cache-dir "bandit[sarif]" \
+ && bandit -h | grep -q sarif
+
+# Tools must be able to run against a read-only /src.
+WORKDIR /src

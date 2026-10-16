@@ -63,7 +63,7 @@ host code is written for bash 3.2, the version macOS still ships.
 
 ```bash
 git clone <this repo> sastkit && cd sastkit
-./bin/sastkit update     # pulls upstream images, builds the four local ones
+./bin/sastkit update     # pulls the vendors' images, builds the two local ones
 ./bin/sastkit doctor     # verifies the host
 ```
 
@@ -81,9 +81,11 @@ sastkit scan .                        # scan the current directory
 open "$(sastkit path ~/code/my-api)/report.html"     # xdg-open on Linux
 ```
 
-The scanned repository is never written to. Results land in this checkout under
-`reports/<repository-name>/`, so `~/code/my-api` above reports to
-`reports/my-api/`.
+The scanned repository is never written to. Every scan gets its own timestamped
+directory in this checkout, `reports/<repository-name>/<timestamp>/`, so
+`~/code/my-api` above reports to something like
+`reports/my-api/20261016T130349Z/`. `reports/my-api/latest` always points at the
+newest run, and earlier runs are kept.
 
 Useful variations:
 
@@ -91,12 +93,15 @@ Useful variations:
 sastkit scan . --only semgrep,trivy,gitleaks   # a fast subset
 sastkit scan . --fail-on high                  # exit 2 if anything high+ survives
 sastkit scan . --min-confidence 45             # hide low-confidence single-source noise
+sastkit scan . --severity critical,high        # report only these severities
 sastkit scan . --offline                       # no network; use cached databases
 sastkit scan . --all-tools                     # ignore stack detection
 sastkit report .                               # re-render without re-scanning
-sastkit report reports/my-api                  # or point straight at the results
-sastkit report my-api                          # or just name the scan
-sastkit path ~/code/my-api                     # print where results go
+sastkit report reports/my-api/20261016T130349Z  # re-render one specific run
+sastkit report my-api                          # or just name the repo (newest run)
+sastkit report my-api/20261016T130349Z         # or name the repo and the run
+sastkit report my-api --severity high          # re-render showing only high+ ...
+sastkit path ~/code/my-api                     # print where the newest run is
 ```
 
 `sastkit list`, `sastkit doctor`, `sastkit selftest`, `sastkit clean`,
@@ -106,38 +111,86 @@ documents every flag.
 ## Output
 
 Nothing is written inside the repository under test. Every scan writes to a
-central tree instead, one directory per repository:
+central tree instead, one directory per repository and one per run:
 
 ```
 reports/
-├── my-api/          # from ~/code/my-api
-│   ├── report.html
-│   ├── report-printable.html
-│   ├── raw/
-│   └── ...
-└── vuln-app/        # from examples/vuln-app
+└── my-api/                          # from ~/code/my-api
+    ├── latest -> 20261016T130349Z   # the newest run
+    ├── 20261016T130349Z/            # a run: <timestamp> is UTC, so runs sort by name
+    │   ├── report.html
+    │   ├── report-printable.html
+    │   ├── report-full.html
+    │   ├── findings/                # everything that is not an HTML report:
+    │   │   ├── findings.json  summary.json  summary.md
+    │   │   └── sastkit.sarif  merged.sarif
+    │   └── raw/                     # each tool's native output
+    └── 20261009T060012Z/            # the previous run, untouched
 ```
+
+The timestamp is in the directory name, in `raw/_manifest.json` (`timestamp`,
+`started_at`, `finished_at`), in `findings.json` / `summary.json`, and in the
+header of every report, which says both when the scan ran and when the report was
+generated — they differ after `sastkit report`. Two runs started in the same
+second get a `-2` suffix rather than sharing a directory.
 
 `SK_REPORTS_DIR` relocates the tree — absolute, or relative to the sastkit
 checkout. It is not one of the six keys a scanned repository's own `.sastkit.conf`
-may set, since that would let the code under test choose where the host writes. Repositories sharing a basename share a directory; the scan warns when it
-is about to overwrite results that came from a different path.
+may set, since that would let the code under test choose where the host writes.
+Repositories sharing a basename share a `reports/<name>/` directory; the scan warns
+when the previous run there came from a different path.
 
-Written to `reports/<repository-name>/`:
+Written to `reports/<repository-name>/<timestamp>/` — the three HTML reports in
+its root, the tools' own output in `raw/`, and every other file in `findings/`:
 
 | File | Purpose |
 |---|---|
 | `report.html` | Self-contained interactive report — search, sort, filter, expand |
 | `report-printable.html` | The same findings as a paged white document, for print or PDF |
-| `summary.md` | Markdown table suitable for a pull request comment |
-| `findings.json` | Correlated findings plus summary statistics |
-| `sastkit.sarif` | Correlated findings as SARIF, for GitHub code scanning |
-| `merged.sarif` | Every tool's original SARIF run, unmodified |
+| `report-full.html` | The printable report plus the code each finding is about |
+| `findings/summary.md` | Markdown table suitable for a pull request comment |
+| `findings/findings.json` | Correlated findings plus summary statistics |
+| `findings/sastkit.sarif` | Correlated findings as SARIF, for GitHub code scanning |
+| `findings/merged.sarif` | Every tool's original SARIF run, unmodified |
 | `raw/sbom.cdx.json` | CycloneDX SBOM (SPDX alongside it) |
 | `raw/` | Every tool's untouched native output, plus per-tool logs |
 
 Nothing needs adding to the scanned repository's `.gitignore` — sastkit leaves no
 files there to ignore.
+
+### Choosing what is reported
+
+Filtering by severity is one setting, `SK_REPORT_SEVERITIES` in
+`config/sastkit.conf` (or `--severity` on `scan` and `report`):
+
+```bash
+sastkit scan . --severity critical,high       # a short, actionable report
+SK_REPORT_SEVERITIES="all"                    # the default
+```
+
+Findings of an unlisted severity are left out of every report file and counted in
+a notice at the top of each ("20 further findings … are not shown"), so a narrowed
+report cannot be mistaken for a clean one. They are not lost: `raw/` still holds
+every tool's complete output. **The `--fail-on` gate always looks at every
+finding**, so narrowing a report can never turn a failing scan into a passing one.
+
+### report-full.html — findings with their code
+
+Under each finding, `report-full.html` shows the lines of source it is about, with
+line numbers, the flagged lines highlighted and a few lines of context
+(`SK_REPORT_CONTEXT_LINES`, `SK_REPORT_MAX_SNIPPET_LINES`). The code is read from
+the repository itself — mounted read-only into the aggregator, which still has no
+network — so every finding gets the same window whichever tool raised it. For a
+dependency finding the line that names the package in the lockfile is shown. If
+the repository has since moved, the report falls back to the snippets the tools
+captured and says so.
+
+Two things to know before sharing it. It quotes your source code, so treat the
+file like the source. And credential values on any line a secrets tool flagged are
+masked (`[REDACTED]`) wherever they appear, including as context under an
+unrelated finding; `SK_REPORT_REDACT_SECRETS=0` turns that off. (The tools' own
+one-line evidence in `report.html` and `findings.json` is unchanged and is not
+masked by this.) `SK_REPORT_FULL=0` or `--no-full-report` skips the file.
 
 ### Two editions of the same report
 
@@ -159,7 +212,7 @@ Open it and print, or:
 
 ```bash
 chrome --headless --no-pdf-header-footer \
-  --print-to-pdf=scan.pdf reports/my-api/report-printable.html
+  --print-to-pdf=scan.pdf reports/my-api/latest/report-printable.html
 ```
 
 ### Where a finding points you
@@ -178,7 +231,7 @@ Every finding carries links to primary sources, in both editions and in
 
 Identifier links are built around identifiers the tools reported, so a wrong id
 lands on a registry page saying so rather than on a wrong answer. Guidance links
-are never generated from a slug: they are a fixed table in `report/aggregate.py`,
+are never generated from a slug: they are a fixed table in `aggregator/aggregate.py`,
 every entry of which was fetched and confirmed to resolve, and a test asserts
 that no link sastkit chooses points anywhere but the hosts listed above.
 
@@ -231,7 +284,7 @@ The effect is large. On the bundled Rails sample, corroborated findings went fro
                 │ docker run (one container per tool)
 ┌───────────────▼────────────────────────────────────────────┐
 │  /src   the repository            READ-ONLY                │
-│  /out   reports/<repo-name>/raw   read-write               │
+│  /out   reports/<repo>/<timestamp>/raw  read-write         │
 │  /tmp   tmpfs, discarded on exit                           │
 │                                                            │
 │  --cap-drop ALL  --security-opt no-new-privileges          │
@@ -248,11 +301,11 @@ a third mount either.
 
 ## The report module is shared with dastkit
 
-`report/aggregate.py` and `report/Dockerfile` are **identical** in this
+`aggregator/aggregate.py` and `aggregator/Dockerfile` are **identical** in this
 repository and in [`dastkit`](../DAST), the dynamic-testing toolkit that scans
 running systems rather than source code. The same file reads a repository's
 SARIF and a live scan's ZAP JSON, normalises both into one finding schema,
-correlates, scores, and writes the same six output files. Which half of it runs
+correlates, scores, and writes the same output files. Which half of it runs
 is a declaration, not a guess: `raw/_manifest.json` names the kit that wrote the
 directory, and a directory with no manifest reads as a sastkit tree — which is
 what every results directory written before that field existed actually is.
@@ -305,6 +358,13 @@ Two more consequences worth knowing:
 
 ## Configuration
 
+**Every setting lives in one file, `config/sastkit.conf`**, in nine commented
+sections: output, reporting, execution, tool selection, scope, gating, network,
+tool options (Semgrep rule packs, Trivy scanners, TruffleHog verification) and
+container images. Nothing is configured anywhere else; the one other file under
+`config/`, `images.lock`, is generated by `sastkit pin` and is state, not
+configuration.
+
 Precedence, lowest to highest: `config/sastkit.conf` → `<repo>/.sastkit.conf` →
 environment → CLI flags. Config files are parsed as `KEY=VALUE` and never sourced
 or `eval`'d, so a command in one is a literal string rather than something that
@@ -342,8 +402,47 @@ SK_MIN_CONFIDENCE=40
 
 ### Images
 
-`config/images.tags` is the canonical list, and where you bump a tool to a new
-version. `sastkit pin` resolves every tag to an immutable digest and writes
+Every image is the **tool vendor's own**, from the registry location the vendor's
+own documentation names — no third-party rebuilds. `config/sastkit.conf`
+section 9 records, per tool, where that is documented, and `tests/test_images.py`
+fails if an image drifts out of the vendor's namespace:
+
+| Tool | Image | Vendor |
+|---|---|---|
+| Semgrep | `semgrep/semgrep` | Semgrep, Inc. |
+| Bearer | `bearer/bearer` on amd64; elsewhere built from the vendor's release binary (below) | Bearer / Cycode |
+| Trivy | `aquasec/trivy` | Aqua Security |
+| Grype, Syft | `anchore/grype`, `anchore/syft` | Anchore |
+| OSV-Scanner | `ghcr.io/google/osv-scanner` | Google |
+| Gitleaks | `ghcr.io/gitleaks/gitleaks` | the Gitleaks project's own org (not the author's personal `zricethezav/` Hub namespace used before) |
+| TruffleHog | `trufflesecurity/trufflehog` | Truffle Security |
+| hadolint | `hadolint/hadolint` | the hadolint project |
+| gosec | `securego/gosec` | the securego project |
+| njsscan | `opensecurity/njsscan` | OpenSecurity, as linked from njsscan's README |
+| Checkov | `bridgecrew/checkov` | Bridgecrew / Prisma Cloud, as linked from Checkov's README |
+| Brakeman | `presidentbeef/brakeman` | the Brakeman maintainer's own namespace, as linked from its README |
+| Bandit | `ghcr.io/pycqa/bandit/bandit` | PyCQA — see below |
+
+Up to three images are built here, by `sastkit build`:
+
+- **`sastkit/bandit:local`** — PyCQA's official image plus `bandit[sarif]`. The
+  vendor image ships without the packages behind `-f sarif`, which this toolkit
+  needs, so the only thing added is those two packages
+  (`docker/Dockerfile.bandit`). The previous all-in-one Python image, which also
+  carried njsscan and Checkov in pipx environments, and the Go and Ruby images
+  built from source, are gone — each of those tools has a vendor image.
+- **`sastkit/bearer:local`** — only on hosts that are not amd64. Bearer's vendor
+  image is amd64-only and fails with `exec format error` elsewhere, so
+  `docker/Dockerfile.bearer` reproduces the vendor's own Dockerfile with the
+  vendor's release binary for the host architecture, verified against the
+  release's `checksums.txt`. Version: `BEARER_VERSION` in `config/sastkit.conf`.
+- **`sastkit/report:local`** — the aggregator, which is this toolkit's own code.
+
+Where a vendor's entrypoint is a CI-action wrapper rather than the tool (gosec,
+Checkov), the tool script calls the binary directly with `SK_ENTRYPOINT`.
+
+Bump a version by editing its `IMG_*` line in `config/sastkit.conf`.
+`sastkit pin` resolves every tag to an immutable digest and writes
 `config/images.lock`, which is loaded on top of the tags — so a re-scan of the
 same commit, months later, runs the same scanners and produces the same findings.
 `sastkit unpin` deletes the lock and floats again. `sastkit doctor` says which
@@ -356,7 +455,7 @@ and TruffleHog detectors are as old as the pin. Re-pin periodically.
 
 ## CI
 
-`sastkit.sarif` uploads directly to GitHub code scanning. See
+`findings/sastkit.sarif` uploads directly to GitHub code scanning. See
 `examples/github-workflow.yml` for a runnable job.
 
 ```bash
@@ -374,7 +473,7 @@ make test        # seconds, no Docker
 make selftest    # ~20 minutes, needs Docker and every image
 ```
 
-**`make test`** runs 320-odd assertions over the parts that have no scanners in
+**`make test`** runs 350-odd assertions over the parts that have no scanners in
 them: the containment guard, the config boundary, path resolution, and the
 correlation engine — every parser, the CWE-family equivalence, the Bandit table,
 the scoring, and the aggregator end to end against checked-in fixtures. It needs
@@ -416,8 +515,8 @@ than failing if it is missing.
 Adding a tool means one file in `tools/`, named `NN-<id>.sh`, declaring the
 metadata block and a `tool_run` that calls `sk_docker_run`. The registry tests
 then hold you to the rest: the category and precision you declare have to match
-what `report/aggregate.py` believes, the image has to exist in
-`config/images.tags`, the tool has to appear in the README table, and nothing may
+what `aggregator/aggregate.py` believes, the image has to exist in
+`config/sastkit.conf`, the tool has to appear in the README table, and nothing may
 call `docker` outside the sandbox helper.
 
 ## Limitations
@@ -433,8 +532,9 @@ call `docker` outside the sandbox helper.
   as an upgrade backlog, not an incident queue.
 - **Correlation is heuristic.** Two tools describing one defect in very different
   language, with no shared CWE, will stay separate.
-- **Arm64.** Every image here is multi-arch or built locally, but if an upstream
-  publishes amd64-only, that tool is skipped with a warning. `--platform
+- **Arm64.** Bearer's vendor image is amd64-only, so on arm64 it is built from
+  the vendor's arm64 release (`sastkit build`); run `sastkit build` before the
+  first scan there, or Bearer is skipped with a warning. `--platform
   linux/amd64` runs it under emulation instead, considerably slower.
 
 ## Licence

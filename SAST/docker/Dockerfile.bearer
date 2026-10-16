@@ -1,0 +1,31 @@
+# Bearer for hosts where the vendor's image will not run.
+#
+# Bearer publishes its Docker image for linux/amd64 only, so on an arm64 host it
+# dies with "exec format error". The vendor does publish an arm64 release binary,
+# and this image is the vendor's own Dockerfile (ubuntu + the `bearer` binary,
+# unprivileged user, same entrypoint) with that binary taken from the vendor's
+# GitHub release for the architecture being built and checked against the
+# release's checksums.txt. On amd64 hosts sastkit uses the vendor image instead.
+FROM ubuntu:latest
+
+ARG BEARER_VERSION=2.1.2
+ARG TARGETARCH
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --user-group --create-home runuser \
+ && base="https://github.com/Bearer/bearer/releases/download/v${BEARER_VERSION}" \
+ && tarball="bearer_${BEARER_VERSION}_linux_${TARGETARCH}.tar.gz" \
+ && curl -fsSL -o "/tmp/$tarball" "$base/$tarball" \
+ && curl -fsSL -o /tmp/checksums.txt "$base/checksums.txt" \
+ && (cd /tmp && grep " $tarball\$" checksums.txt | sha256sum -c -) \
+ && tar -xzf "/tmp/$tarball" -C /usr/local/bin bearer \
+ && rm -f "/tmp/$tarball" /tmp/checksums.txt \
+ && apt-get purge -y curl && apt-get autoremove -y \
+ && bearer version
+
+USER runuser
+RUN git config --global --add safe.directory '*'
+
+ENTRYPOINT ["bearer"]

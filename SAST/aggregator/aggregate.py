@@ -26,7 +26,9 @@ than either alone, and a finding only one low-precision tool reports is worth
 triaging last. Both facts are lost if you simply concatenate the output.
 
 Standard library only — it runs inside a slim Python container with the results
-directory as its sole mount.
+directory as its only writable mount. A static scan may also mount the scanned
+repository read-only at --source, which is what lets report-full.html quote the
+code each finding is about.
 """
 
 from __future__ import annotations
@@ -2506,6 +2508,7 @@ def build_sarif(results, meta):
             "results": sarif_results,
             "invocations": [{
                 "executionSuccessful": True,
+                **({"startTimeUtc": meta["scan_started_at"]} if meta.get("scan_started_at") else {}),
                 "endTimeUtc": meta.get("generated_at"),
             }],
         }],
@@ -2627,7 +2630,10 @@ def write_markdown(path, summary, results):
     a = L.append
     a(f"# Security scan — {summary['subject']}\n")
     a(f"_{summary['kit']} · {summary['subject_label'].lower()} tested "
-      f"{summary['generated_at']}_\n")
+      f"{when_text(summary)}_\n")
+    notice = filter_notice(summary)
+    if notice:
+        a(f"> {notice}\n")
     a(f"**Grade {summary['grade']}** · risk {summary['risk_score']}/100 · "
       f"{summary['total']} findings · generated {summary['generated_at']}\n")
 
@@ -3027,11 +3033,15 @@ def write_html(path, summary, results):
         f'  <span class="chip" data-cat="{c}">{html.escape(CATEGORY_LABEL.get(c, c))}</span>'
         for c in present)
 
+    notice = filter_notice(summary)
+    if notice:
+        warnbox += f'<div class="warnbox">{html.escape(notice)}</div>'
+
     out = HTML_TEMPLATE
     for token, value in [
         ("__KIT__", html.escape(str(summary["kit"]))),
         ("__REPO__", html.escape(str(summary["subject"]))),
-        ("__WHEN__", html.escape(str(summary["generated_at"]))),
+        ("__WHEN__", html.escape(when_text(summary))),
         ("__LANGS__", html.escape(str(summary["scope"] or "no stack detected"))),
         ("__CATCHIPS__", cat_chips),
         ("__HEALTHHEAD__", health_head),
@@ -3188,6 +3198,15 @@ color:var(--mute);font-weight:600}
   section{break-before:page}
   .cover{break-after:page}
 }
+/* ---- code (full edition) -------------------------------------------- */
+.ev pre.code{white-space:pre;word-break:normal;overflow-wrap:normal;padding:1.5mm 0;
+font-size:7.5pt;line-height:1.4}
+.ev pre.code .cl{display:block;padding:0 2.5mm;white-space:pre-wrap;word-break:break-all}
+.ev pre.code .cl i{display:inline-block;min-width:9mm;margin-right:2mm;text-align:right;
+font-style:normal;color:var(--mute);user-select:none}
+.ev pre.code .cl.hit{background:rgba(196,85,29,.16);font-weight:600}
+.ev pre.code .cl.gap{color:var(--mute);font-style:italic}
+.ev .codenote{margin:1mm 0 0;font-size:8pt;color:var(--mute)}
 .screen-only{border:1pt dashed var(--line);border-radius:1.5mm;padding:3mm 4mm;
 margin:0 0 7mm;font-size:9pt;color:var(--mute);background:var(--panel)}
 """
@@ -3195,12 +3214,10 @@ margin:0 0 7mm;font-size:9pt;color:var(--mute);background:var(--panel)}
 PRINT_TEMPLATE = """<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Security scan — __REPO__ (printable)</title>
+<title>Security scan — __REPO__ (__EDITION__)</title>
 <style>__CSS__</style></head>
 <body><div class="sheet">
-<div class="screen-only">Printable edition — no filters, no scripts, every finding
-expanded. Print it or export it to PDF exactly as it appears. The searchable,
-sortable edition is <a href="report.html">report.html</a>.</div>
+<div class="screen-only">__NOTE__</div>
 __BODY__
 </div></body></html>
 """
@@ -3228,7 +3245,7 @@ def _p_table(headers, rows, numeric_from=1):
     return "<table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table>"
 
 
-def _p_finding(ref_no, r):
+def _p_finding(ref_no, r, code_html=""):
     sev = r["severity"]
     tools = ", ".join(r["tools"])
     corr = (f' · <span class="corr">corroborated by {r["corroboration"]} tools</span>'
@@ -3252,7 +3269,10 @@ def _p_finding(ref_no, r):
     add("Advisory", " ".join(f"<code>{_p_esc(g)}</code>" for g in r["ghsa"]))
     add("Reported by", _p_esc(tools))
     add("Rules", " ".join(f"<code>{_p_esc(x)}</code>" for x in r["rules"]))
-    add("Evidence", f'<code>{_p_esc(r["snippet"])}</code>' if r.get("snippet") else "")
+    # The full edition quotes the code itself, which makes this one-line excerpt
+    # redundant there.
+    if not code_html:
+        add("Evidence", f'<code>{_p_esc(r["snippet"])}</code>' if r.get("snippet") else "")
     add("Host", f'<code>{_p_esc(r["host"])}</code>'
         if r.get("host") and r["host"] != r.get("file") else "")
     if r.get("cvss_score") is not None:
@@ -3282,7 +3302,8 @@ def _p_finding(ref_no, r):
                  else f"<p>{_p_esc(body)}</p>")
         return f'<div class="ev"><h5>{_p_esc(heading)}</h5>{inner}</div>'
 
-    evidence = block("Evidence", "\n".join(r.get("evidence") or []))
+    evidence = code_html
+    evidence += block("Evidence", "\n".join(r.get("evidence") or []))
     evidence += block("Request", r.get("request", ""))
     evidence += block("Response", r.get("response", ""))
     evidence += block("Reproduce", r.get("repro", ""))
@@ -3303,7 +3324,10 @@ def _p_finding(ref_no, r):
     )
 
 
-def write_printable_html(path, summary, results):
+def write_printable_html(path, summary, results, snippets=None):
+    """The printable report; with `snippets` (finding id -> code block markup),
+    the full edition, which carries each finding's code."""
+    full = snippets is not None
     sev = summary["by_severity"]
     grade_colour = {"A": "var(--ok)", "B": "var(--ok)", "C": "var(--med)",
                     "D": "var(--high)", "F": "var(--crit)"}[summary["grade"]]
@@ -3317,13 +3341,18 @@ def write_printable_html(path, summary, results):
                     f"finish: {_p_esc(names)}. Whatever they would have found is missing "
                     "from this report, and the corroboration counts below are "
                     "correspondingly lower.</div>")
+    notice = filter_notice(summary)
+    if notice:
+        coverage += f'<div class="note"><b>Reporting filter.</b> {_p_esc(notice)}</div>'
 
     kit = KITS.get(summary["kit"], KITS["sastkit"])
     dynamic = summary["kit"] == "dastkit"
+    edition = "full" if full else "printable"
 
     facts = [
         (kit["subject"], summary["subject"]),
-        ("Generated", summary["generated_at"]),
+        ("Scan timestamp", summary.get("scan_started_at") or "not recorded"),
+        ("Report generated", summary["generated_at"]),
         ("Scope tested" if dynamic else "Stack detected",
          summary["scope"] or "nothing recognised"),
         ("Scan duration", f"{summary.get('duration_seconds', 0)}s"),
@@ -3341,7 +3370,7 @@ def write_printable_html(path, summary, results):
         '<div class="cover">'
         f'<div class="eyebrow">{_p_esc(kit["title"])} · security scan report</div>'
         f'<h1>{_p_esc(summary["subject"])}</h1>'
-        f'<p class="meta">Generated {_p_esc(summary["generated_at"])} · printable edition</p>'
+        f'<p class="meta">{_p_esc(when_text(summary))} · {edition} edition</p>'
         '<div class="gradebox">'
         f'<div class="g" style="color:{grade_colour}">{_p_esc(summary["grade"])}</div>'
         f'<div><div><b>Risk score {summary["risk_score"]}/100</b></div>'
@@ -3422,7 +3451,8 @@ def write_printable_html(path, summary, results):
         if not band:
             continue
         items = "".join(
-            _p_finding(f"{SEV_LETTER[severity]}-{i:02d}", r)
+            _p_finding(f"{SEV_LETTER[severity]}-{i:02d}", r,
+                       snippets.get(r["id"], "") if full else "")
             for i, r in enumerate(band, 1))
         blocks.append(f'<div class="band"><h4>{severity.title()} · {len(band)}</h4>{items}</div>')
 
@@ -3468,9 +3498,22 @@ def write_printable_html(path, summary, results):
         "</section>"
     )
 
+    if full:
+        note = ("Full edition — the printable report with the code each finding is "
+                "about, taken from the scanned repository. No filters, no scripts. "
+                "It quotes source code, so handle it like the source. The searchable "
+                'edition is <a href="report.html">report.html</a>; the code-free '
+                'printable one is <a href="report-printable.html">report-printable.html</a>.')
+    else:
+        note = ("Printable edition — no filters, no scripts, every finding expanded. "
+                "Print it or export it to PDF exactly as it appears. The searchable, "
+                'sortable edition is <a href="report.html">report.html</a>.')
+
     out = PRINT_TEMPLATE
     for token, value in [
         ("__CSS__", PRINT_CSS),
+        ("__EDITION__", edition),
+        ("__NOTE__", note),
         ("__REPO__", _p_esc(summary["subject"])),
         ("__BODY__", cover + summary_section + findings_section + method_section),
     ]:
@@ -3478,6 +3521,221 @@ def write_printable_html(path, summary, results):
 
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(out)
+
+
+# ---------------------------------------------------------------------------
+# scan time and the severity filter
+# ---------------------------------------------------------------------------
+
+def when_text(summary):
+    """The line that dates a report: when the scan ran, and when this was written.
+
+    They differ whenever a report is regenerated from an old run, and a reader
+    comparing two reports needs the first, not the second.
+    """
+    scanned = summary.get("scan_started_at")
+    if scanned:
+        return f"scanned {scanned} · report generated {summary['generated_at']}"
+    return f"generated {summary['generated_at']}"
+
+
+def parse_severities(value):
+    """'critical,high' / 'critical high' / 'all' -> a set of severities."""
+    words = [w for w in re.split(r"[\s,]+", (value or "").strip().lower()) if w]
+    if not words or "all" in words:
+        return set(SEVERITIES)
+    unknown = [w for w in words if w not in SEVERITIES]
+    if unknown:
+        raise ValueError(f"unknown severity {unknown[0]!r}; use "
+                         f"{', '.join(SEVERITIES)} or all")
+    return set(words)
+
+
+def filter_notice(summary):
+    """One sentence saying what the severity filter left out, or '' if nothing.
+
+    A report that silently omits findings reads as a clean bill of health, so the
+    omission is stated on every edition of it.
+    """
+    flt = summary.get("filter") or {}
+    hidden = flt.get("hidden") or {}
+    total = sum(hidden.values())
+    if not total:
+        return ""
+    parts = ", ".join(f"{hidden[s]} {s}" for s in SEVERITIES if hidden.get(s))
+    shown = ", ".join(flt.get("severities") or [])
+    return (f"This report shows {shown} findings only. {total} further finding"
+            f"{'s' if total != 1 else ''} ({parts}) below the reporting level "
+            f"{'are' if total != 1 else 'is'} not shown; the raw tool output still "
+            "holds them.")
+
+
+# ---------------------------------------------------------------------------
+# code snippets — report-full.html
+# ---------------------------------------------------------------------------
+# The tools disagree about what a snippet is: some quote the matched line, some a
+# few lines either side, some nothing at all. So the full report does not use
+# theirs. It reads the code itself from the repository, mounted read-only, and
+# shows the same window for every finding, whichever tool raised it.
+
+_MAX_SOURCE_BYTES = 2_000_000
+
+# What passes for a credential on a line that has already been flagged as holding
+# one: the value after `=` or `:`, a quoted string, or a long token that mixes
+# letters and digits. Keys and surrounding syntax stay readable.
+_SECRET_PATTERNS = [
+    re.compile(r"""(?P<pre>[=:]\s*["']?)(?P<v>[^\s"',;]{6,})"""),
+    re.compile(r"""(?P<pre>["'])(?P<v>[^"'\s]{8,})(?=["'])"""),
+    re.compile(r"""(?P<pre>)(?P<v>\b(?=[A-Za-z_\-]*\d)(?=[A-Za-z\d_\-]*[A-Za-z])"""
+               r"""[A-Za-z\d_\-+/]{16,}\b)"""),
+]
+
+
+def redact_line(line):
+    for pat in _SECRET_PATTERNS:
+        line = pat.sub(lambda m: m.group("pre") + "[REDACTED]", line)
+    return line
+
+
+class SourceTree:
+    """Read-only access to the scanned repository, confined to it.
+
+    Finding paths come from tool output, and the repository is untrusted: a
+    symlink inside it can point anywhere the container can read. Every path is
+    resolved and must still be inside the root, or it is treated as absent.
+    """
+
+    def __init__(self, root):
+        self.root = os.path.realpath(root) if root and os.path.isdir(root) else ""
+        self._cache = {}
+
+    def available(self):
+        return bool(self.root)
+
+    def lines(self, rel):
+        if not self.root or not rel:
+            return None
+        if rel in self._cache:
+            return self._cache[rel]
+        result = None
+        path = os.path.realpath(os.path.join(self.root, rel))
+        inside = path == self.root or path.startswith(self.root + os.sep)
+        try:
+            if inside and os.path.isfile(path) and os.path.getsize(path) <= _MAX_SOURCE_BYTES:
+                with open(path, "rb") as fh:
+                    data = fh.read()
+                if b"\0" not in data[:4096]:          # not a binary file
+                    result = data.decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            result = None
+        self._cache[rel] = result
+        return result
+
+
+def _locate_package(lines, name):
+    """Line of the first mention of a package, for a finding that has none.
+
+    A dependency finding points at a lockfile, not at a line of it; the line that
+    names the package is the closest thing to a location there is.
+    """
+    if not name:
+        return 0
+    needle = str(name).lower()
+    for i, text in enumerate(lines, 1):
+        if needle in text.lower():
+            return i
+    return 0
+
+
+def secret_line_set(results):
+    """(file, line) for every line some secrets finding flagged.
+
+    A leaked key is rarely shown only under the finding that is about it: the
+    Dockerfile that bakes it in is also a misconfiguration finding, and the lines
+    around a different finding in the same file are context that includes it. So
+    masking follows the *line*, whichever finding happens to be displaying it.
+    """
+    lines = set()
+    for r in results:
+        if r.get("category") != "secrets" and "CWE-798" not in (r.get("cwe") or []):
+            continue
+        start = int(r.get("start_line") or 0)
+        if r.get("file") and start:
+            end = max(int(r.get("end_line") or 0), start)
+            lines.update((r["file"], n) for n in range(start, min(end, start + 200) + 1))
+    return lines
+
+
+def build_snippet(r, tree, context, max_lines, redact, secret_lines=frozenset()):
+    """The code a finding is about, as a dict, or None when there is none to show.
+
+    {"path", "first", "lines": [(number, text, is_finding_line)], "note"}
+    """
+    path = r.get("file") or ""
+    src = tree.lines(path) if path else None
+    start = int(r.get("start_line") or 0)
+    end = max(int(r.get("end_line") or 0), start)
+    notes = []
+
+    if src is not None:
+        if not start and r.get("package"):
+            start = end = _locate_package(src, (r["package"] or {}).get("name"))
+            if start:
+                notes.append("line located by package name — the tool gave none")
+        if not start:
+            return None
+        start = min(start, len(src)) or 1
+        end = min(max(end, start), len(src))
+        if end - start + 1 > max_lines:
+            end = start + max_lines - 1
+            notes.append(f"showing the first {max_lines} lines of the flagged range")
+        first, last = max(1, start - context), min(len(src), end + context)
+        own = r.get("category") == "secrets" or "CWE-798" in (r.get("cwe") or [])
+        rows, masked = [], False
+        for n in range(first, last + 1):
+            text = src[n - 1]
+            if redact and (own or (path, n) in secret_lines):
+                text, masked = redact_line(text), True
+            rows.append((n, text, start <= n <= end))
+        if masked:
+            notes.append("credential values masked")
+        return {"path": path, "first": first, "lines": rows, "note": "; ".join(notes),
+                "from_source": True}
+
+    # No source to read — a report regenerated after the repository moved. Fall
+    # back to whatever the tool itself captured, and say that is what this is.
+    captured = (r.get("snippet") or "").strip("\n")
+    if not captured:
+        return None
+    rows = [((start + i) if start else 0, text, True)
+            for i, text in enumerate(captured.splitlines()[:max_lines])]
+    return {"path": path, "first": start, "lines": rows,
+            "note": "captured by the tool; the source tree was not available",
+            "from_source": False}
+
+
+def render_snippet(snip):
+    """A snippet as report markup. Every character of code is escaped."""
+    if not snip:
+        return ""
+    out = []
+    for number, text, hit in snip["lines"]:
+        label = str(number) if number else ""
+        out.append(f'<span class="cl{" hit" if hit else ""}"><i>{label}</i>'
+                   f'{html.escape(text)}</span>')
+    first = snip["lines"][0][0] if snip["lines"] else 0
+    last = snip["lines"][-1][0] if snip["lines"] else 0
+    span = f":{first}-{last}" if first and last and first != last else (f":{first}" if first else "")
+    note = f'<p class="codenote">{html.escape(snip["note"])}</p>' if snip.get("note") else ""
+    return (f'<div class="ev"><h5>Code — {html.escape(snip["path"])}{span}</h5>'
+            f'<pre class="code">{"".join(out)}</pre>{note}</div>')
+
+
+def build_snippets(results, tree, context, max_lines, redact, secret_lines=frozenset()):
+    """finding id -> markup, for every finding that has code to show."""
+    return {r["id"]: render_snippet(build_snippet(r, tree, context, max_lines, redact,
+                                                  secret_lines))
+            for r in results}
 
 
 # ---------------------------------------------------------------------------
@@ -3492,7 +3750,25 @@ def main():
                     choices=["none"] + SEVERITIES, help="exit 2 at or above this severity")
     ap.add_argument("--min-confidence", type=int, default=0,
                     help="drop single-source findings scoring below this")
+    ap.add_argument("--severities", default="all",
+                    help="report only these severities (comma or space separated, "
+                         "or 'all'); --fail-on still sees every finding")
+    ap.add_argument("--source", default="",
+                    help="the scanned repository, mounted read-only; enables the "
+                         "code in report-full.html")
+    ap.add_argument("--context-lines", type=int, default=4,
+                    help="lines of code shown either side of a finding")
+    ap.add_argument("--max-snippet-lines", type=int, default=40,
+                    help="longest stretch of code shown for one finding")
+    ap.add_argument("--no-full-report", action="store_true",
+                    help="do not write report-full.html")
+    ap.add_argument("--no-redact", action="store_true",
+                    help="show credentials in the code of secrets findings")
     args = ap.parse_args()
+    try:
+        reported = parse_severities(args.severities)
+    except ValueError as exc:
+        ap.error(str(exc))
 
     raw = os.path.join(args.results, "raw")
     if not os.path.isdir(raw):
@@ -3541,7 +3817,29 @@ def main():
 
     results.sort(key=lambda r: (SEV_RANK[r["severity"]], -r["confidence"], r["file"]))
 
+    # The gate looks at everything that survived correlation; the report at what
+    # the operator asked to see. Narrowing a report must never turn a failing scan
+    # into a passing one, so the two are decided separately.
+    gate_failed = False
+    if args.fail_on != "none":
+        threshold = SEV_RANK[args.fail_on]
+        gate_failed = any(SEV_RANK[r["severity"]] <= threshold for r in results)
+
+    # Taken before the filter: a secret the report is not showing is still a
+    # secret, and must not surface through some other finding's context lines.
+    secret_lines = secret_line_set(results)
+
+    hidden = {s: 0 for s in SEVERITIES}
+    if reported != set(SEVERITIES):
+        for r in results:
+            if r["severity"] not in reported:
+                hidden[r["severity"]] += 1
+        results = [r for r in results if r["severity"] in reported]
+        print(f"  severity filter: reporting {', '.join(s for s in SEVERITIES if s in reported)}; "
+              f"{sum(hidden.values())} findings not shown", file=sys.stderr)
+
     meta = {
+        "scan_started_at": manifest.get("started_at"),
         "generated_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ"),
         "repository": subject,
         "languages": scope,
@@ -3550,31 +3848,48 @@ def main():
         "kit": kit,
     }
     summary = summarise(results, meta, sbom, tool_status)
+    summary["scan_timestamp"] = manifest.get("timestamp")
+    summary["scan_started_at"] = manifest.get("started_at")
+    summary["scan_finished_at"] = manifest.get("finished_at")
+    summary["filter"] = {"severities": [s for s in SEVERITIES if s in reported],
+                         "hidden": {s: n for s, n in hidden.items() if n}}
 
-    with open(os.path.join(args.results, "findings.json"), "w", encoding="utf-8") as fh:
+    # Layout of a run directory: the three HTML reports at its root, the tools'
+    # native output in raw/, and every other artefact — findings.json, the
+    # summaries, the SARIF files — in findings/.
+    fdir = os.path.join(args.results, "findings")
+    os.makedirs(fdir, exist_ok=True)
+    with open(os.path.join(fdir, "findings.json"), "w", encoding="utf-8") as fh:
         json.dump({"summary": summary, "findings": results}, fh, indent=2)
-    with open(os.path.join(args.results, "summary.json"), "w", encoding="utf-8") as fh:
+    with open(os.path.join(fdir, "summary.json"), "w", encoding="utf-8") as fh:
         json.dump(summary, fh, indent=2)
-    with open(os.path.join(args.results, KITS[kit]["sarif_name"]), "w",
+    with open(os.path.join(fdir, KITS[kit]["sarif_name"]), "w",
               encoding="utf-8") as fh:
         json.dump(build_sarif(results, meta), fh, indent=1)
     if sarif_runs:
-        with open(os.path.join(args.results, "merged.sarif"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(fdir, "merged.sarif"), "w", encoding="utf-8") as fh:
             json.dump({"$schema": "https://json.schemastore.org/sarif-2.1.0.json",
                        "version": "2.1.0", "runs": sarif_runs}, fh, indent=1)
-    write_markdown(os.path.join(args.results, "summary.md"), summary, results)
+    write_markdown(os.path.join(fdir, "summary.md"), summary, results)
     write_html(os.path.join(args.results, "report.html"), summary, results)
     write_printable_html(os.path.join(args.results, "report-printable.html"),
                          summary, results)
 
+    if not args.no_full_report:
+        tree = SourceTree(args.source)
+        if args.source and not tree.available():
+            warn(f"no source tree at {args.source}; report-full.html will show only "
+                 "the snippets the tools captured")
+        snippets = build_snippets(results, tree, max(0, args.context_lines),
+                                  max(1, args.max_snippet_lines), not args.no_redact,
+                                  secret_lines)
+        write_printable_html(os.path.join(args.results, "report-full.html"),
+                             summary, results, snippets=snippets)
+
     print(f"  {summary['total']} findings · grade {summary['grade']} · "
           f"{summary['corroborated']} corroborated", file=sys.stderr)
 
-    if args.fail_on != "none":
-        threshold = SEV_RANK[args.fail_on]
-        if any(SEV_RANK[r["severity"]] <= threshold for r in results):
-            return 2
-    return 0
+    return 2 if gate_failed else 0
 
 
 if __name__ == "__main__":

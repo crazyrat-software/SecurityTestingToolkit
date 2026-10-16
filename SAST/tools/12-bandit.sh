@@ -5,7 +5,7 @@
 tool_id="bandit"
 tool_name="Bandit"
 tool_category="sast"
-tool_image="$IMG_PYTHON"
+tool_image="$IMG_BANDIT"
 tool_langs="python"
 tool_net=0
 tool_precision=60
@@ -16,8 +16,9 @@ tool_run() {
   local d
   for d in $SK_EXCLUDES; do skips="${skips:+$skips,}/src/$d"; done
 
+  # The image's entrypoint is bandit itself.
   sk_docker_run "$SK_CN" "$tool_net" "" "" "$tool_image" \
-    bandit -r /src \
+    -r /src \
       -f sarif -o /out/bandit.sarif \
       --exit-zero \
       ${skips:+-x "$skips"}

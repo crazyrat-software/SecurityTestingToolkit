@@ -6,7 +6,7 @@
 tool_id="checkov"
 tool_name="Checkov"
 tool_category="iac"
-tool_image="$IMG_PYTHON"
+tool_image="$IMG_CHECKOV"
 tool_langs="terraform kubernetes docker cloudformation"
 tool_net=1
 tool_precision=75
@@ -20,13 +20,18 @@ tool_run() {
   local off=""
   [ "${SK_OFFLINE:-0}" = "1" ] && off="--skip-download"
 
+  # The vendor image's entrypoint is a GitHub Actions shim that reads INPUT_*
+  # variables; call checkov itself.
+  SK_ENTRYPOINT=checkov
+  export SK_ENTRYPOINT
+
   # Checkov always prints its banner and CLI summary to stdout, so redirecting
   # stdout does not yield clean SARIF. Write to a file inside /out instead —
   # `--output-file-path console` is read as a *directory* named "console", which
   # then fails against the read-only mount.
   # shellcheck disable=SC2086
   sk_docker_run "$SK_CN" "$tool_net" "" "" "$tool_image" \
-    checkov -d /src -o sarif --output-file-path /out \
+    -d /src -o sarif --output-file-path /out \
       --soft-fail --compact --quiet $off $skips \
     > "$SK_RAW/.checkov.stdout" 2>"$SK_RAW/.checkov.stderr"
   local rc=$?

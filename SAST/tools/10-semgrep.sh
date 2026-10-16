@@ -30,16 +30,14 @@ tool_run() {
   fi
   export SK_ENV_ARGS
 
+  # Rule packs come from config/sastkit.conf: SK_SEMGREP_RULES always, plus the
+  # `language:pack` pairs of SK_SEMGREP_LANG_RULES for each detected language.
   local -a rules
-  rules=(--config=p/default --config=p/security-audit --config=p/owasp-top-ten --config=p/secrets)
-  case " $SK_LANGS " in *" python "*)     rules+=(--config=p/python) ;; esac
-  case " $SK_LANGS " in *" javascript "*) rules+=(--config=p/javascript) ;; esac
-  case " $SK_LANGS " in *" typescript "*) rules+=(--config=p/typescript) ;; esac
-  case " $SK_LANGS " in *" go "*)         rules+=(--config=p/golang) ;; esac
-  case " $SK_LANGS " in *" java "*)       rules+=(--config=p/java) ;; esac
-  case " $SK_LANGS " in *" ruby "*)       rules+=(--config=p/ruby) ;; esac
-  case " $SK_LANGS " in *" php "*)        rules+=(--config=p/php) ;; esac
-  case " $SK_LANGS " in *" csharp "*)     rules+=(--config=p/csharp) ;; esac
+  local r pair
+  for r in $SK_SEMGREP_RULES; do rules+=(--config="$r"); done
+  for pair in $SK_SEMGREP_LANG_RULES; do
+    case " $SK_LANGS " in *" ${pair%%:*} "*) rules+=(--config="${pair#*:}") ;; esac
+  done
 
   # Offline: the registry is unreachable, fall back to the rules baked into the
   # image rather than failing the tool outright.

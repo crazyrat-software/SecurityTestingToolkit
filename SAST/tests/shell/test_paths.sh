@@ -132,39 +132,100 @@ assert_eq "1" \
   "$( . "$SK_ROOT/lib/common.sh"; p="$(sk_abspath "$WORK/no-such-dir" 2>/dev/null)" || echo 1 )" \
   "the failure reaches the caller through the command substitution"
 
+suite "run directories"
+
+assert_eq "$SK_ROOT/reports" \
+  "$( bash -c ". '$SK_ROOT/lib/common.sh'; SK_ROOT='$SK_ROOT'; sk_reports_root" )" \
+  "the reports root defaults to <install>/reports"
+assert_eq "/r/my-api" "$(SK_REPORTS_DIR=/r sk_repo_dir_for /x/my-api)" \
+  "a repository's runs live under <reports>/<repository-name>"
+
+ts="$(SK_TIMESTAMP_FORMAT='%Y%m%dT%H%M%SZ' sk_timestamp)"
+case "$ts" in
+  [0-9][0-9][0-9][0-9][0-1][0-9][0-3][0-9]T[0-2][0-9][0-5][0-9][0-6][0-9]Z) _t_pass "the timestamp is a sortable UTC stamp" ;;
+  *) _t_fail "the timestamp is a sortable UTC stamp" "got: $ts" ;;
+esac
+
+RD="$WORK/runs/my-api"
+r1="$(sk_new_run_dir "$RD" 20260101T000000Z)"
+r2="$(sk_new_run_dir "$RD" 20260101T000000Z)"
+assert_eq "$RD/20260101T000000Z" "$r1" "the first run takes the bare timestamp"
+assert_eq "$RD/20260101T000000Z-2" "$r2" "a second run in the same second gets a suffix, not the same directory"
+
+mkdir -p "$r1/raw" "$r2/raw"
+assert_eq "" "$(sk_latest_run "$RD")" "a directory without a manifest is not a run"
+printf '{}\n' > "$r1/raw/_manifest.json"
+r3="$(sk_new_run_dir "$RD" 20260102T000000Z)"; mkdir -p "$r3/raw"; printf '{}\n' > "$r3/raw/_manifest.json"
+assert_eq "$r3" "$(sk_latest_run "$RD")" "the newest run is the last by timestamp"
+sk_mark_latest "$r3"
+assert_eq "20260102T000000Z" "$(readlink "$RD/latest")" "latest is a relative symlink to the newest run"
+assert_eq "$r3" "$(sk_latest_run "$RD")" "and the symlink itself is never mistaken for a run"
+
+suite "sk_normalise_severities"
+
+assert_eq "critical high medium low info" "$(sk_normalise_severities all)" "all expands to every severity"
+assert_eq "critical high" "$(sk_normalise_severities "Critical,HIGH")" "case and commas are normalised"
+assert_eq "high" "$(sk_normalise_severities "high high")" "duplicates collapse"
+assert_eq "critical high medium low info" "$(sk_normalise_severities "")" "empty means everything"
+assert_fails "an unknown severity is refused" -- sk_normalise_severities "high,urgent"
+assert_eq "urgent" "$(sk_normalise_severities "high,urgent")" "and named"
+
 suite "sastkit report <target>"
 
-# `report` takes the repository, its results directory, or the bare name the
-# scan is filed under. Only the last one needs a reports tree to look in, and
-# none of them needs a real Docker: a stub that succeeds at everything is enough
-# to prove which directory the argument resolved to.
+# `report` takes a run directory, a repository, a bare name, or <name>/<ts>. None
+# needs a real Docker: a stub that records its arguments is enough to prove which
+# run the argument resolved to and what the aggregator was asked to do.
 STUB="$WORK/stub-bin"
 mkdir -p "$STUB"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB/docker"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$STUB_LOG"\nexit 0\n' > "$STUB/docker"
 chmod +x "$STUB/docker"
+export STUB_LOG="$WORK/docker.log"
 
 REPORTS="$WORK/reports"
-mkdir -p "$REPORTS/my-scan/raw"
-printf '{}\n' > "$REPORTS/my-scan/raw/_manifest.json"
+OLD="$REPORTS/my-scan/20260101T000000Z"; NEW="$REPORTS/my-scan/20260202T000000Z"
+mkdir -p "$OLD/raw" "$NEW/raw" "$NEW/findings"
+printf '{}\n' > "$OLD/raw/_manifest.json"; printf '{}\n' > "$NEW/raw/_manifest.json"
+printf '%s\n' "$WORK/repo" > "$NEW/findings/.source"
 
 # Always run from a directory where nothing named `my-scan` sits, so a pass can
 # only come from the reports tree.
 sk_report() {
+  : > "$STUB_LOG"
   ( cd "$WORK/elsewhere" && PATH="$STUB:$PATH" SK_REPORTS_DIR="$REPORTS" \
       "$SK_ROOT/bin/sastkit" report "$@" 2>&1 )
 }
 
-assert_contains "$(sk_report my-scan)" "$REPORTS/my-scan/report.html" \
-  "a bare scan name resolves against the reports tree, from any directory"
-assert_contains "$(sk_report "$REPORTS/my-scan")" "$REPORTS/my-scan/report.html" \
-  "the results directory itself is still accepted"
+assert_contains "$(sk_report my-scan)" "rewrote the reports in $NEW" \
+  "a bare scan name resolves to its newest run, from any directory"
+assert_contains "$(sk_report my-scan/20260101T000000Z)" "rewrote the reports in $OLD" \
+  "<name>/<timestamp> selects one specific run"
+assert_contains "$(sk_report "$REPORTS/my-scan")" "rewrote the reports in $NEW" \
+  "the repository's results directory means its newest run"
+assert_contains "$(sk_report "$OLD")" "rewrote the reports in $OLD" \
+  "a run directory is used as it is"
 
 out="$(sk_report no-such-scan)"
-assert_contains "$out" "no repository, results directory or scan named" \
+assert_contains "$out" "no repository, run directory or scan named" \
   "a name that is neither a directory nor a scan is refused"
 assert_not_contains "$out" "/repo-" \
   "and a failed resolution never becomes a reports/repo- path"
-assert_contains "$(sk_report "$WORK/repo")" "no scan found at $REPORTS/repo" \
+assert_contains "$(sk_report "$WORK/repo")" "no scan found under $REPORTS/repo" \
   "an unscanned repository is reported against its own results directory"
+
+sk_report my-scan >/dev/null
+assert_contains "$(cat "$STUB_LOG")" "$WORK/repo:/src:ro" \
+  "the repository the run came from is mounted read-only for the code snippets"
+assert_contains "$(cat "$STUB_LOG")" "--severities critical high medium low info" \
+  "every severity is reported unless the config says otherwise"
+
+sk_report my-scan --severity critical,high >/dev/null
+assert_contains "$(cat "$STUB_LOG")" "--severities critical high" \
+  "--severity narrows what the aggregator is asked to report"
+assert_contains "$(sk_report my-scan --severity bogus)" "unknown severity 'bogus'" \
+  "a bad severity is refused before anything runs"
+
+sk_report "$OLD" >/dev/null
+assert_not_contains "$(cat "$STUB_LOG")" ":/src:ro" \
+  "a run with no recorded repository gets no source mount"
 
 finish

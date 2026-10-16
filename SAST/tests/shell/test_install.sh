@@ -21,7 +21,7 @@ trap 'rm -rf "$WORK"' EXIT
 # name that will show up plainly in any path that leaks from the original.
 CLONE="$WORK/relocated-checkout"
 mkdir -p "$CLONE"
-( cd "$REAL_ROOT" && tar cf - bin lib tools config docker report examples Makefile ) \
+( cd "$REAL_ROOT" && tar cf - bin lib tools config docker aggregator examples Makefile ) \
   | ( cd "$CLONE" && tar xf - )
 
 suite "a relocated checkout"
