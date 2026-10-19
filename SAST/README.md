@@ -147,7 +147,7 @@ its root, the tools' own output in `raw/`, and every other file in `findings/`:
 |---|---|
 | `report.html` | Self-contained interactive report — search, sort, filter, expand |
 | `report-printable.html` | The same findings as a paged white document, for print or PDF |
-| `report-full.html` | The printable report plus the code each finding is about |
+| `report-full.html` | The interactive report plus the code each finding is about; search covers the code, still one self-contained file |
 | `findings/summary.md` | Markdown table suitable for a pull request comment |
 | `findings/findings.json` | Correlated findings plus summary statistics |
 | `findings/sastkit.sarif` | Correlated findings as SARIF, for GitHub code scanning |
@@ -176,7 +176,7 @@ finding**, so narrowing a report can never turn a failing scan into a passing on
 
 ### report-full.html — findings with their code
 
-Under each finding, `report-full.html` shows the lines of source it is about, with
+In the expanded detail of each finding, the interactive `report-full.html` shows the lines of source it is about, with
 line numbers, the flagged lines highlighted and a few lines of context
 (`SK_REPORT_CONTEXT_LINES`, `SK_REPORT_MAX_SNIPPET_LINES`). The code is read from
 the repository itself — mounted read-only into the aggregator, which still has no

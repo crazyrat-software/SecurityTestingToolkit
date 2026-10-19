@@ -70,7 +70,7 @@ ${C_BOLD}SCAN OPTIONS${C_RESET}
   -c, --min-confidence <n>  Suppress single-source findings below this score
   -s, --severity <list>  Report only these severities (comma separated, or all):
                          critical,high,medium,low,info — the gate is unaffected
-      --no-full-report   Skip report-full.html (the report with code snippets)
+      --no-full-report   Skip report-full.html (the interactive report with code snippets)
       --offline          No container gets network; use cached databases only
       --all-tools        Run every tool regardless of detected stack
       --timeout <sec>    Per-tool wall-clock limit (default $SK_TOOL_TIMEOUT)

@@ -2538,14 +2538,19 @@ def summarise(results, meta, sbom, tool_status):
     # finding rests on one tool is where triage should start, and a location
     # where nothing looked is not the same as one where everything passed.
     agreement_tools = defaultdict(set)
+    agreement_count = defaultdict(lambda: [0, 0])
     for r in results:
         if r["severity"] == "info":
             continue
         where = r["host"] or r["file"]
         if where:
             agreement_tools[where].update(r["tools"])
+            agreement_count[where][0] += 1
+            agreement_count[where][1] += r["corroboration"] >= 2
     agreement = [
-        {"where": where, "tools": sorted(tools), "corroborated": len(tools) >= 2}
+        {"where": where, "tools": sorted(tools), "corroborated": len(tools) >= 2,
+         "findings": agreement_count[where][0],
+         "multi_tool_findings": agreement_count[where][1]}
         for where, tools in sorted(agreement_tools.items())
     ]
 
@@ -2728,7 +2733,7 @@ th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em;
 padding:11px 12px;border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap}
 td{padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:top;font-size:13.5px}
 tr:last-child td{border-bottom:none}
-tr.row{cursor:pointer}
+tr.row,tr.agree{cursor:pointer}
 tr.row:hover td{background:rgba(127,127,127,.06)}
 .sev{font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em}
 .sev.critical{color:var(--crit)}.sev.high{color:var(--high)}.sev.medium{color:var(--med)}
@@ -2782,21 +2787,32 @@ h2{font-size:15px;margin:34px 0 12px;letter-spacing:-.01em}
   --crit:#a01b12;--high:#9c4a0c;--med:#77530a;--low:#2f4f7d;--info:#5a5a55;--ok:#1c5a41}
   body{background:#fff;color:#16161a}
   .controls,.bar,.editions{display:none}
+  .ev pre{max-height:none;overflow:visible}
   .wrap{max-width:none;padding:0}
   .printnote{display:block}
   tr.row{cursor:auto}
 }
 .printnote{display:none;border:1px solid var(--line);border-left:3px solid var(--med);
 padding:10px 14px;margin-bottom:18px;font-size:13px}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;
+padding:6px 13px;font-size:12.5px;cursor:pointer}
+.btn:hover{border-color:var(--ink)}
+.count{color:var(--mute);font-size:12.5px;margin-left:auto}
+mark{background:rgba(196,85,29,.28);color:inherit;border-radius:2px}
+.ev pre.code{white-space:pre;word-break:normal;padding:6px 0;font-size:11.5px;line-height:1.5}
+.ev pre.code .cl{display:block;padding:0 11px;white-space:pre-wrap;word-break:break-all}
+.ev pre.code .cl i{display:inline-block;min-width:38px;margin-right:10px;text-align:right;
+font-style:normal;color:var(--mute);user-select:none}
+.ev pre.code .cl.hit{background:rgba(196,85,29,.18);font-weight:600}
+.ev pre.code .cl.gap{color:var(--mute);font-style:italic}
+.ev .codenote{margin:4px 0 0;font-size:11.5px;color:var(--mute)}
 </style></head><body><div class="wrap">
 <h1>Security scan</h1>
 <div class="sub">__REPO__ · __WHEN__ · __LANGS__ · __DURATION__</div>
 <div class="printnote">This is the interactive edition, printed. Its filters and
 collapsed detail do not survive the page — open <b>report-printable.html</b> for the
 paginated document with every finding in full.</div>
-<div class="editions">Interactive edition — search, sort and filter below.
-Nothing is saved: the view resets on reload, and no filter state leaves this tab.
-For printing or PDF, open <a href="report-printable.html">report-printable.html</a>.</div>
+<div class="editions">__EDITIONNOTE__</div>
 __WARN__
 <div class="cards">
   <div class="card"><div class="n grade" style="color:__GRADECOLOR__">__GRADE__</div><div class="l">Grade</div></div>
@@ -2818,6 +2834,9 @@ __WARN__
   <span class="chip" data-sev="low">Low</span>
 __CATCHIPS__
   <span class="chip" data-corr="1">2+ tools only</span>
+  <button class="btn" id="xall" type="button">Expand all</button>
+  <span class="chip on" data-w="1" id="wchip" style="display:none" title="Clear location filter"></span>
+  <span class="count" id="count"></span>
 </div>
 
 <div class="overflow"><table id="t">
@@ -2839,8 +2858,10 @@ __CATCHIPS__
 
 <h2>Agreement</h2>
 <p class="editions">Which tools produced a non-informational finding at each
-location, and whether more than one of them did. A location resting entirely on
-a single tool is where to start verifying by hand.</p>
+location, and whether more than one of them did. Tools can agree that a location
+is bad while describing different defects, so a corroborated location may hold no
+finding that two tools reported. Click a row to list every finding there.
+A location resting entirely on a single tool is where to start verifying by hand.</p>
 <div class="overflow"><table><thead><tr><th>Location</th><th>Tools</th><th>Agreement</th></tr></thead>
 <tbody>__AGREEROWS__</tbody></table></div>
 
@@ -2850,8 +2871,11 @@ a single tool is where to start verifying by hand.</p>
 // the page to exactly the view everyone else sees, which is what makes a link
 // to this file mean one thing rather than several. The test suite asserts it.
 const DATA = __DATA__;
+// finding id -> code block markup, escaped when it was built; empty in report.html
+const CODE = __CODE__;
+const CODETXT = {};
 const SEVO = {critical:0,high:1,medium:2,low:3,info:4};
-let fSev='all', fCat=null, fCorr=false, sortK='severity', sortDir=1;
+let fSev='all', fCat=null, fCorr=false, fWhere=null, sortK='severity', sortDir=1;
 const tb=document.getElementById('tb'), q=document.getElementById('q');
 
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
@@ -2860,11 +2884,24 @@ function match(r){
   if(fSev!=='all' && r.severity!==fSev) return false;
   if(fCat && r.category!==fCat) return false;
   if(fCorr && r.corroboration<2) return false;
+  if(fWhere!==null && (r.host||r.file)!==fWhere) return false;
   const t=q.value.trim().toLowerCase();
   if(!t) return true;
   return (r.title+' '+r.file+' '+r.host+' '+r.tools.join(' ')+' '+r.cwe.join(' ')+' '+
           r.cve.join(' ')+' '+r.ghsa.join(' ')+' '+r.rules.join(' ')+' '+
-          ((r.package&&r.package.name)||'')+' '+r.category).toLowerCase().includes(t);
+          ((r.package&&r.package.name)||'')+' '+r.category).toLowerCase().includes(t)
+      || codeText(r).includes(t);
+}
+
+// The quoted code is searchable too. Its text is taken from the markup once,
+// the first time a search needs it.
+function codeText(r){
+  if(!CODE[r.id]) return '';
+  if(CODETXT[r.id]===undefined){
+    const d=document.createElement('div'); d.innerHTML=CODE[r.id];
+    CODETXT[r.id]=d.textContent.toLowerCase();
+  }
+  return CODETXT[r.id];
 }
 
 // Ties break on severity then confidence, so two rows that compare equal on the
@@ -2902,6 +2939,11 @@ function render(){
       '<tr class="detail" id="d'+i+'" style="display:none"><td colspan="7">'+detail(r)+'</td></tr>';
   }).join('');
   document.getElementById('empty').style.display=rows.length?'none':'block';
+  document.getElementById('count').textContent=rows.length+' of '+DATA.length+' findings';
+  document.getElementById('xall').textContent='Expand all';
+  const wc=document.getElementById('wchip');
+  wc.style.display=fWhere===null?'none':'';
+  wc.textContent=fWhere===null?'':'Location: '+fWhere+' ✕';
   window.__rows=rows;
 }
 
@@ -2929,6 +2971,7 @@ function detail(r){
   // that was sent, the answer that came back, and the command that repeats it.
   const blk=(t,body,pre)=>'<div class="ev"><div class="h">'+t+'</div>'+
       (pre?'<pre>'+body+'</pre>':'<p>'+body+'</p>')+'</div>';
+  if(CODE[r.id]) h+=CODE[r.id];
   if(r.evidence && r.evidence.length) h+=blk('Evidence', r.evidence.map(esc).join('\\n'), 1);
   if(r.request)  h+=blk('Request', esc(r.request), 1);
   if(r.response) h+=blk('Response', esc(r.response), 1);
@@ -2955,20 +2998,37 @@ document.querySelectorAll('.chip').forEach(c=>c.addEventListener('click',()=>{
     const on=c.classList.toggle('on');
     document.querySelectorAll('.chip[data-cat]').forEach(x=>{if(x!==c)x.classList.remove('on');});
     fCat=on?c.dataset.cat:null;
-  } else { fCorr=c.classList.toggle('on'); }
+  } else if(c.dataset.w!==undefined){ fWhere=null; } else { fCorr=c.classList.toggle('on'); }
   render();
 }));
 document.querySelectorAll('th[data-k]').forEach(th=>th.addEventListener('click',()=>{
   if(sortK===th.dataset.k) sortDir*=-1; else {sortK=th.dataset.k; sortDir=1;}
   render();
 }));
+// A row of the agreement table shows the findings behind it, whatever filters
+// were set: tools agreeing on a place is not the same as two tools reporting
+// one defect, so the "2+ tools only" chip alone would leave these rows empty.
+document.querySelectorAll('tr.agree').forEach(tr=>tr.addEventListener('click',()=>{
+  fWhere=tr.dataset.where; fSev='all'; fCat=null; fCorr=false; q.value='';
+  document.querySelectorAll('.chip[data-sev],.chip[data-cat],.chip[data-corr]').forEach(x=>
+    x.classList.toggle('on',x.dataset.sev==='all'));
+  render(); document.getElementById('t').scrollIntoView({behavior:'smooth'});
+}));
+document.getElementById('xall').addEventListener('click',e=>{
+  const open=e.target.textContent==='Expand all';
+  document.querySelectorAll('tr.detail').forEach(d=>d.style.display=open?'table-row':'none');
+  e.target.textContent=open?'Collapse all':'Expand all';
+});
 q.addEventListener('input',render);
 render();
 </script>
 </div></body></html>"""
 
 
-def write_html(path, summary, results):
+def write_html(path, summary, results, snippets=None):
+    """The interactive report; with `snippets` (finding id -> code block markup),
+    the full edition, which carries each finding's code."""
+    full = snippets is not None
     sev = summary["by_severity"]
     total = max(1, summary["total"])
     bar = "".join(
@@ -3018,7 +3078,11 @@ def write_html(path, summary, results):
     def _agree_row(entry):
         verdict = ('<span class="corr">corroborated</span>' if entry["corroborated"]
                    else "single tool")
-        return ('<tr><td><span class="loc">' + html.escape(entry["where"]) + "</span></td>"
+        verdict += (f' · {entry["findings"]} finding{"s" if entry["findings"] != 1 else ""}, '
+                    f'{entry["multi_tool_findings"]} by 2+ tools')
+        return ('<tr class="agree" title="Show the findings at this location" data-where="'
+                + html.escape(entry["where"], quote=True) + '">'
+                '<td><span class="loc">' + html.escape(entry["where"]) + "</span></td>"
                 "<td>" + html.escape(", ".join(entry["tools"])) + "</td>"
                 "<td>" + verdict + "</td></tr>")
 
@@ -3037,6 +3101,36 @@ def write_html(path, summary, results):
     if notice:
         warnbox += f'<div class="warnbox">{html.escape(notice)}</div>'
 
+    if full:
+        edition_note = ("Full edition — interactive, with the code each finding is about, "
+                        "taken from the scanned repository. Search covers the code too. "
+                        "Nothing is saved: the view resets on reload. It quotes source "
+                        'code, so handle it like the source. For the code-free edition '
+                        'see <a href="report.html">report.html</a>; for printing or PDF, '
+                        '<a href="report-printable.html">report-printable.html</a>.')
+    else:
+        edition_note = ("Interactive edition — search, sort and filter below. "
+                        "Nothing is saved: the view resets on reload, and no filter state "
+                        "leaves this tab. For printing or PDF, open "
+                        '<a href="report-printable.html">report-printable.html</a>.')
+
+    def _script_safe(text):
+    # Findings quote whatever was actually read: source code for a static
+    # scan, whole HTTP responses for a dynamic one. Both carry "</script>",
+    # and a captured response also carries "<!--" and "<script". Escaping
+    # only the slash is not enough, because "<!--" puts the HTML tokeniser
+    # into script-data-escaped state and a following "<script" into
+    # double-escaped state, where this block's own "</script>" stops closing
+    # it — the rest of the document is then swallowed as script text, the
+    # script never parses, and the page renders the summary cards with an
+    # empty findings table. Escaping every "<" keeps the tokeniser in plain
+    # script-data state from open tag to close. JSON.parse cannot tell the
+    # difference: "<" occurs only inside JSON strings.
+        return (text.replace("<", "\\u003c").replace("\u2028", "\\u2028")
+                    .replace("\u2029", "\\u2029"))
+
+    code = {k: v for k, v in (snippets or {}).items() if v}
+
     out = HTML_TEMPLATE
     for token, value in [
         ("__KIT__", html.escape(str(summary["kit"]))),
@@ -3044,6 +3138,7 @@ def write_html(path, summary, results):
         ("__WHEN__", html.escape(when_text(summary))),
         ("__LANGS__", html.escape(str(summary["scope"] or "no stack detected"))),
         ("__CATCHIPS__", cat_chips),
+        ("__EDITIONNOTE__", edition_note),
         ("__HEALTHHEAD__", health_head),
         ("__HEALTHNOTE__", health_note),
         ("__AGREEROWS__", agree_rows),
@@ -3056,23 +3151,14 @@ def write_html(path, summary, results):
         ("__CORR__", str(summary["corroborated"])),
         ("__SBOM__", str(summary["sbom"]["components"])),
         ("__BAR__", bar), ("__TOOLROWS__", rows),
-        # Findings quote whatever was actually read: source code for a static
-        # scan, whole HTTP responses for a dynamic one. Both carry "</script>",
-        # and a captured response also carries "<!--" and "<script". Escaping
-        # only the slash is not enough, because "<!--" puts the HTML tokeniser
-        # into script-data-escaped state and a following "<script" into
-        # double-escaped state, where this block's own "</script>" stops closing
-        # it — the rest of the document is then swallowed as script text, the
-        # script never parses, and the page renders the summary cards with an
-        # empty findings table. Escaping every "<" keeps the tokeniser in plain
-        # script-data state from open tag to close. JSON.parse cannot tell the
-        # difference: "<" occurs only inside JSON strings.
-        ("__DATA__", json.dumps(results, separators=(",", ":"))
-                         .replace("<", "\\u003c")
-                         .replace(" ", "\\u2028")
-                         .replace(" ", "\\u2029")),
     ]:
         out = out.replace(token, value)
+
+    # Substituted last and in one pass: the findings and the code quote arbitrary
+    # text, and a quoted "__CODE__" must not be expanded by a later replace.
+    payload = {"__DATA__": _script_safe(json.dumps(results, separators=(",", ":"))),
+               "__CODE__": _script_safe(json.dumps(code, separators=(",", ":")))}
+    out = re.sub(r"__DATA__|__CODE__", lambda m: payload[m.group(0)], out)
 
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(out)
@@ -3883,8 +3969,8 @@ def main():
         snippets = build_snippets(results, tree, max(0, args.context_lines),
                                   max(1, args.max_snippet_lines), not args.no_redact,
                                   secret_lines)
-        write_printable_html(os.path.join(args.results, "report-full.html"),
-                             summary, results, snippets=snippets)
+        write_html(os.path.join(args.results, "report-full.html"),
+                   summary, results, snippets=snippets)
 
     print(f"  {summary['total']} findings · grade {summary['grade']} · "
           f"{summary['corroborated']} corroborated", file=sys.stderr)

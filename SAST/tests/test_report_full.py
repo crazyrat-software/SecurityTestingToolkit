@@ -139,33 +139,60 @@ def test_no_full_report_flag(run):
     assert (out / "report-printable.html").is_file()
 
 
+def _code(html):
+    """The CODE map embedded in an interactive report."""
+    line = next(l for l in html.splitlines() if l.startswith("const CODE = "))
+    return json.loads(line[len("const CODE = "):].rstrip(";"))
+
+
 def test_full_report_quotes_the_flagged_code(run, repo):
     _rc, out = run("--source", str(repo))
-    html = (out / "report-full.html").read_text()
-    assert '<pre class="code">' in html
-    assert '<span class="cl hit"><i>42</i>line 42</span>' in html, \
+    code = "\n".join(_code((out / "report-full.html").read_text()).values())
+    assert '<pre class="code">' in code
+    assert '<span class="cl hit"><i>42</i>line 42</span>' in code, \
         "the flagged line is not highlighted"
     # context either side, at the default of four lines
-    assert '<span class="cl"><i>38</i>line 38</span>' in html
-    assert '<span class="cl"><i>46</i>line 46</span>' in html
-    assert "<i>37</i>line 37" not in html
+    assert '<span class="cl"><i>38</i>line 38</span>' in code
+    assert '<span class="cl"><i>46</i>line 46</span>' in code
+    assert "<i>37</i>line 37" not in code
 
 
 def test_context_and_cap_are_configurable(run, repo):
     _rc, out = run("--source", str(repo), "--context-lines", "1")
-    html = (out / "report-full.html").read_text()
-    assert "<i>41</i>line 41" in html and "<i>40</i>line 40" not in html
+    code = "\n".join(_code((out / "report-full.html").read_text()).values())
+    assert "<i>41</i>line 41" in code and "<i>40</i>line 40" not in code
 
 
 def test_printable_report_carries_no_code(run, repo):
     _rc, out = run("--source", str(repo))
-    assert '<pre class="code">' not in (out / "report-printable.html").read_text()
-    assert '<pre class="code">' not in (out / "report.html").read_text()
+    for name in ("report-printable.html", "report.html"):
+        text = (out / name).read_text()
+        assert "line 42" not in text, name
 
 
-def test_full_report_has_no_script(run, repo):
+def test_full_report_is_interactive_and_self_contained(run, repo):
     _rc, out = run("--source", str(repo))
-    assert "<script" not in (out / "report-full.html").read_text()
+    text = (out / "report-full.html").read_text()
+    assert 'id="q"' in text and "data-sev" in text and "<script>" in text
+    assert "report-printable.html" in text
+    for ref in ("src=\"http", "href=\"http://", "@import", "<link "):
+        assert ref not in text, ref
+    assert text.count("</script>") == 1
+
+
+def test_code_cannot_break_out_of_the_script(ag, repo, tmp_path):
+    (repo / "src" / "x.html").write_text("</script><!--<script>__DATA__\n")
+    tree = ag.SourceTree(str(repo))
+    r = ag.new_finding("semgrep", file="src/x.html", start_line=1, end_line=1)
+    r.update(category="sast", cwe=[], id="f1")
+    snips = ag.build_snippets([r], tree, 0, 10, True)
+    summary = {"kit": "sastkit", "subject": "s", "scope": "", "by_severity": {k: 0 for k in ag.SEVERITIES},
+               "total": 0, "grade": "A", "generated_at": "now", "risk_score": 0, "tool_status": [], "by_tool": {}, "agreement": [],
+               "by_category": {}, "corroborated": 0, "sbom": {"components": 0}}
+    out = tmp_path / "r.html"
+    ag.write_html(str(out), summary, [r], snippets=snips)
+    text = out.read_text()
+    assert text.count("</script>") == 1 and text.count("<script>") == 1
 
 
 def test_code_is_html_escaped(ag, repo):
@@ -258,3 +285,13 @@ def test_a_finding_with_no_line_and_no_package_shows_no_code(ag, repo):
     tree = ag.SourceTree(str(repo))
     r = ag.new_finding("checkov", file="src/app.py")
     assert ag.build_snippet(r, tree, 3, 10, True) is None
+
+
+def test_agreement_rows_lead_to_their_findings(run, repo):
+    """Tools can agree on a location without any one finding having two tools, so
+    the agreement table must be able to list what is behind each row."""
+    _rc, out = run("--source", str(repo))
+    for name in ("report.html", "report-full.html"):
+        text = (out / name).read_text()
+        assert 'tr class="agree"' in text and "data-where=" in text, name
+        assert "fWhere" in text and " by 2+ tools" in text, name
