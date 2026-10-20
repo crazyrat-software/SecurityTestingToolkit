@@ -299,6 +299,65 @@ outside the tree it is reading. Vulnerability databases persist between runs in
 its image at build time rather than bind-mounted, so the report step does not need
 a third mount either.
 
+## Claude triage and the fix plan
+
+An optional last step. After the scanners have run and the findings are
+correlated, Claude Code reviews them in a container of its own. It does three
+things:
+
+1. **Triage** — every finding at the severities you choose gets a verdict
+   (`confirmed`, `false_positive` or `needs_review`), the reasoning, and the attack
+   path from input to sink.
+2. **Extra checks** — questions put to the whole repository that no scanner asks,
+   such as *"is a Polish PESEL hard-coded anywhere?"*. What they find becomes
+   ordinary findings, marked as coming from `claude-triage`.
+3. **Fix plan** — confirmed work is grouped (one upgrade that closes six CVEs is one
+   item), ranked, and cut into waves: **0** fix now, **1** this sprint, **2** next
+   sprint, **3** backlog. Each item has ordered steps, a code suggestion where one
+   helps, an effort of S / M / L, and the quick wins are marked. The ranking is
+   arithmetic done by the toolkit, not by the model — severity × exploitability ×
+   exposure ÷ effort — so the same answers always give the same order.
+
+It appears as a *Fix plan* section in the reports, a verdict beside each finding,
+`findings/fix-plan.md` for a ticket or a pull request, and `findings/triage.json`.
+
+```
+export CLAUDE_CODE_OAUTH_TOKEN=...        # from `claude setup-token`
+sastkit scan ~/code/api --triage          # scan, then triage
+sastkit triage ~/code/api                 # triage the newest existing scan
+```
+
+Everything is configured in section 10 of `config/sastkit.conf`; it is **off by
+default**, because it sends source code to a model provider.
+
+| Setting | What it does |
+|---|---|
+| `SK_TRIAGE_BACKEND` | `subscription` (a Claude seat, no API credits), `api`, `bedrock` or `vertex`. Credentials come from the environment, are passed to the container by name, and are never read from config. |
+| `SK_TRIAGE_CONTEXT` | `repo`: Claude can search the read-only repository, which finds reachability and is required for the extra checks. `snippets`: no tools at all, only the quoted code. |
+| `SK_TRIAGE_SEVERITIES`, `SK_TRIAGE_MAX_FINDINGS` | What is triaged, and a cap on cost. Code defects go before dependency advisories. |
+| `SK_TRIAGE_CHECKS`, `SK_TRIAGE_CUSTOM_CHECKS` | Built-in checks (`pesel payment-cards iban pii-in-logs hardcoded-secrets weak-crypto authz`) and your own `name=instruction` pairs. |
+| `SK_TRIAGE_EXPOSURE`, `SK_TRIAGE_APP_CONTEXT` | Tell it where the application runs and what it is, so the plan reflects real exposure. |
+| `SK_TRIAGE_SUPPRESS_FP`, `…_MIN_CONFIDENCE` | Hide confident false positives behind a filter and out of the counts. They are never deleted. |
+| `SK_TRIAGE_MODEL`, `SK_TRIAGE_CLAUDE_VERSION` | Model, and the pinned Claude Code release in the image. |
+
+**What it is trusted with.** The repository is untrusted and its text reaches the
+model, so the model is given read-only tools at most (`Read`, `Grep`, `Glob`: no
+shell, no web, no MCP), must answer to a JSON schema, and is told that code is data,
+not instructions. The container is read-only and unprivileged, sees the repository
+read-only, and sees only the run's `findings/` directory — not `raw/`. A scanned
+repository cannot set any `SK_TRIAGE_*` key.
+
+Verdicts are advisory. The `--fail-on` gate is decided on the scanners' findings
+and a model cannot change it; severity stays as the tools reported it, with the
+model's own opinion shown beside it. A false positive is flagged and hidden, so a
+wrong call is visible and reversible.
+
+Limits worth knowing: `bridge` networking lets the container reach any host, so for a
+true allow-list point `SK_TRIAGE_NETWORK` at a network your firewall or proxy
+restricts to the provider's endpoint. In `repo` context the model can read any file
+in the repository, secrets included. And a model can be wrong, which is the reason
+for the human-readable reasoning on every verdict.
+
 ## The report module is shared with dastkit
 
 `aggregator/aggregate.py` and `aggregator/Dockerfile` are **identical** in this

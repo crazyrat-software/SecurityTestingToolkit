@@ -584,8 +584,158 @@ sk_aggregate() {
   fi
   [ "${SK_REPORT_FULL:-1}" = "1" ] || args+=(--no-full-report)
   [ "${SK_REPORT_REDACT_SECRETS:-1}" = "1" ] || args+=(--no-redact)
+  # A run that has been through Claude triage keeps its verdicts and fix plan
+  # whenever its reports are rewritten.
+  [ -f "$run/findings/triage.json" ] && args+=(--triage /out/findings/triage.json)
 
   docker run --rm --network none \
     --security-opt no-new-privileges --cap-drop ALL \
     "${mounts[@]}" "$IMG_REPORT" "${args[@]}"
+}
+
+# ---------------------------------------------------------------------------
+# Claude triage
+# ---------------------------------------------------------------------------
+# One container, Claude Code inside, run after the aggregator has written
+# findings/findings.json. It sees the repository read-only and the run's
+# findings/ directory read-write — not raw/, not the other runs, not the host.
+# Credentials come from the operator's environment and are passed *by name*.
+
+sk_triage_digest() {
+  local f="$SK_ROOT/triage/triage.py"
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$f" | cut -d' ' -f1
+  else
+    sha256sum "$f" | cut -d' ' -f1
+  fi
+}
+
+# Build the triage image if it is missing or baked from a different triage.py.
+sk_ensure_triage_image() {
+  local img="$1" want built
+  want="$(sk_triage_digest)"
+  built="$(docker image inspect --format '{{index .Config.Labels "kit.triage.sha256"}}' "$img" 2>/dev/null)"
+  if sk_image_present "$img" && [ -n "$want" ] && [ "$built" = "$want" ]; then
+    return 0
+  fi
+  step "building $img (Claude Code ${SK_TRIAGE_CLAUDE_VERSION:-latest})"
+  local plat=()
+  [ -n "${SK_PLATFORM:-}" ] && plat=(--platform "$SK_PLATFORM")
+  if docker build -q "${plat[@]+"${plat[@]}"}" --label "kit.triage.sha256=$want" \
+       --build-arg "CLAUDE_CODE_VERSION=${SK_TRIAGE_CLAUDE_VERSION:-latest}" \
+       -t "$img" -f "$SK_ROOT/triage/Dockerfile" "$SK_ROOT/triage" >/dev/null 2>&1; then
+    return 0
+  fi
+  if sk_image_present "$img"; then
+    warn "could not rebuild $img — using the previously built one"
+    return 0
+  fi
+  return 1
+}
+
+# Names of the environment variables a backend needs (required first, then the
+# optional ones), one list per line: "required: A B" / "optional: C D".
+sk_triage_backend_vars() {
+  case "$1" in
+    subscription) echo "required: CLAUDE_CODE_OAUTH_TOKEN"; echo "optional:" ;;
+    api)          echo "required: ANTHROPIC_API_KEY"; echo "optional: ANTHROPIC_BASE_URL" ;;
+    bedrock)      echo "required: AWS_REGION"
+                  echo "optional: AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_BEARER_TOKEN_BEDROCK ANTHROPIC_BEDROCK_BASE_URL" ;;
+    vertex)       echo "required: ANTHROPIC_VERTEX_PROJECT_ID CLOUD_ML_REGION GOOGLE_APPLICATION_CREDENTIALS"
+                  echo "optional: ANTHROPIC_VERTEX_BASE_URL" ;;
+    *)            return 1 ;;
+  esac
+}
+
+# Is triage usable? Prints the reason and returns 1 if not.
+sk_triage_preflight() {
+  local backend="${SK_TRIAGE_BACKEND:-subscription}" req v
+  case "${SK_TRIAGE_CONTEXT:-repo}" in repo|snippets) ;;
+    *) err "SK_TRIAGE_CONTEXT must be repo or snippets"; return 1 ;; esac
+  sk_triage_backend_vars "$backend" >/dev/null 2>&1 || {
+    err "SK_TRIAGE_BACKEND must be one of: subscription api bedrock vertex"; return 1; }
+  if [ "${SK_OFFLINE:-0}" = "1" ]; then
+    err "triage needs the network to reach the model provider, and --offline is on"; return 1
+  fi
+  req="$(sk_triage_backend_vars "$backend" | sed -n 's/^required: *//p')"
+  for v in $req; do
+    # bedrock accepts either IAM keys or a bearer token
+    if [ -z "${!v:-}" ]; then
+      err "backend '$backend' needs $v in the environment (credentials are never read from config)"
+      return 1
+    fi
+  done
+  if [ "$backend" = "bedrock" ] && [ -z "${AWS_BEARER_TOKEN_BEDROCK:-}" ] \
+     && { [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; }; then
+    err "backend 'bedrock' needs AWS_BEARER_TOKEN_BEDROCK, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+    return 1
+  fi
+  if [ "$backend" = "vertex" ] && [ ! -f "$GOOGLE_APPLICATION_CREDENTIALS" ]; then
+    err "GOOGLE_APPLICATION_CREDENTIALS does not name a file: $GOOGLE_APPLICATION_CREDENTIALS"
+    return 1
+  fi
+  if { [ "$backend" = "bedrock" ] || [ "$backend" = "vertex" ]; } && [ -z "${SK_TRIAGE_MODEL:-}" ]; then
+    warn "set SK_TRIAGE_MODEL to the model id enabled in your $backend account"
+  fi
+  return 0
+}
+
+# Run triage over a run directory. Returns 0 on success (findings/triage.json
+# written), non-zero otherwise; the caller decides whether that is fatal.
+sk_triage() {
+  local run="$1"
+  [ -f "$run/findings/findings.json" ] || { err "no findings/findings.json in $run"; return 1; }
+  if [ -z "${SK_REPO:-}" ] || [ ! -d "$SK_REPO" ]; then
+    err "triage needs the scanned repository, and it is not available"; return 1
+  fi
+  sk_assert_outside_repo "$run" "the triage results mount"
+  sk_triage_preflight || return 1
+  sk_ensure_triage_image "$IMG_TRIAGE" || { err "could not build the triage image"; return 1; }
+
+  local backend="${SK_TRIAGE_BACKEND:-subscription}" v kv cname
+  cname="sastkit-triage-${SK_RUN_ID:-$$}"
+  local -a args=(run --rm --name "$cname"
+    --network "${SK_TRIAGE_NETWORK:-bridge}"
+    --read-only
+    --security-opt no-new-privileges --cap-drop ALL
+    --memory "${SK_MEMORY:-4g}" --cpus "${SK_CPUS:-2}" --pids-limit "${SK_PIDS_LIMIT:-512}"
+    --tmpfs "/tmp:rw,noexec,nosuid,size=${SK_TMPFS_SIZE:-2g}"
+    --user "$(id -u):$(id -g)"
+    -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/cache
+    -v "$SK_REPO:/src:ro"
+    -v "$run/findings:/out/findings:rw")
+  [ -n "${SK_PLATFORM:-}" ] && args+=(--platform "$SK_PLATFORM")
+
+  # Non-secret settings, by value. Credentials, by name only.
+  for v in SK_TRIAGE_BACKEND SK_TRIAGE_CONTEXT SK_TRIAGE_SEVERITIES SK_TRIAGE_MAX_FINDINGS \
+           SK_TRIAGE_BATCH_SIZE SK_TRIAGE_MODEL SK_TRIAGE_CALL_TIMEOUT SK_TRIAGE_CHECKS \
+           SK_TRIAGE_CUSTOM_CHECKS SK_TRIAGE_CHECK_SEVERITY SK_TRIAGE_EXPOSURE \
+           SK_TRIAGE_APP_CONTEXT SK_TRIAGE_SUPPRESS_FP SK_TRIAGE_SUPPRESS_MIN_CONFIDENCE; do
+    args+=(-e "$v=${!v:-}")
+  done
+  for kv in $(sk_triage_backend_vars "$backend" | sed 's/^[a-z]*: *//'); do
+    [ -n "${!kv:-}" ] && args+=(-e "$kv")
+  done
+  case "$backend" in
+    bedrock) args+=(-e CLAUDE_CODE_USE_BEDROCK=1) ;;
+    vertex)  args+=(-e CLAUDE_CODE_USE_VERTEX=1
+                    -v "$GOOGLE_APPLICATION_CREDENTIALS:/run/gcp-credentials.json:ro"
+                    -e GOOGLE_APPLICATION_CREDENTIALS=/run/gcp-credentials.json) ;;
+  esac
+  args+=("$IMG_TRIAGE" --results /out --source /src)
+
+  debug "docker triage container $cname (backend $backend, context ${SK_TRIAGE_CONTEXT:-repo})"
+  rm -f "$run/findings/triage.json"
+  sk_timeout "${SK_TRIAGE_TIMEOUT:-3600}" "$cname" docker "${args[@]}"
+  local rc=$?
+  docker rm -f "$cname" >/dev/null 2>&1
+  sk_fix_perms "$run"
+  # Exit 3: the backend was unusable and nothing was triaged. Its triage.json
+  # holds only errors, and must not be applied by a later `sastkit report`.
+  if [ "$rc" = "3" ]; then
+    rm -f "$run/findings/triage.json"
+    return 3
+  fi
+  [ -f "$run/findings/triage.json" ] || return "${rc:-1}"
+  return 0
 }

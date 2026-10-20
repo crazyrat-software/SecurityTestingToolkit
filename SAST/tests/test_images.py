@@ -39,7 +39,7 @@ VENDOR_NAMESPACES = {
 }
 
 # Built here, from the Dockerfiles in docker/ and aggregator/.
-BUILT_LOCALLY = {"IMG_BANDIT", "IMG_REPORT", "IMG_BEARER_LOCAL"}
+BUILT_LOCALLY = {"IMG_BANDIT", "IMG_REPORT", "IMG_BEARER_LOCAL", "IMG_TRIAGE"}
 
 # Namespaces that are other people's copies of somebody else's tool.
 KNOWN_THIRD_PARTY = ("zricethezav/",)   # Gitleaks' author's personal Docker Hub account
