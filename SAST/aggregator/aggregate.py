@@ -34,6 +34,7 @@ code each finding is about.
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as _dt
 import difflib
 import glob
@@ -2646,6 +2647,20 @@ def tool_status_from_tasks(tasks):
     return rows
 
 
+def claude_cell(r):
+    """One short phrase for the Claude column: its verdict, or that it found this itself."""
+    t = r.get("triage")
+    if CLAUDE in r["tools"]:
+        return "found by Claude" + ("" if r.get("overlaps") else " (new)")
+    if not t:
+        return "—"
+    out = f"{VERDICT_LABEL.get(t['verdict'], t['verdict'])} {t['confidence']}"
+    adj = t.get("adjusted_severity")
+    if adj and adj != r["severity"]:
+        out += f" (severity: {adj})"
+    return out
+
+
 def write_markdown(path, summary, results):
     L = []
     a = L.append
@@ -2672,6 +2687,27 @@ def write_markdown(path, summary, results):
         a(f"- Highest CVSS base score: **{summary['cvss_max']:.1f}** "
           f"({summary['cvss_scored']} findings carried a vector)")
     a("")
+
+    tri = summary.get("triage")
+    if tri:
+        c = tri["counts"]
+        a("## Claude\n")
+        if tri["has_triage"]:
+            a(f"- **Triage** — read report-full.html and annotated {tri['judged']} scanner "
+              f"findings: **{c['confirmed']} confirmed**, {c['needs_review']} need review, "
+              f"{c['false_positive']} false positives, {c['not_security']} not security issues. "
+              "Nothing was removed or hidden: every finding is still counted."
+              + (f" It would rate {tri['severity_disagreements']} at a different severity."
+                 if tri["severity_disagreements"] else ""))
+            if tri["not_judged_over_cap"]:
+                a(f"- {tri['not_judged_over_cap']} findings were over the cap and were not triaged.")
+        if tri["has_review"]:
+            a(f"- **Review tool** — read the repository and raised {tri['extra_findings']} "
+              f"findings, **{tri['found_only_by_claude']} that no scanner reported** and "
+              f"{tri['found_with_scanners']} at places a scanner also flagged.")
+        for e in tri["errors"]:
+            a(f"- error: {e}")
+        a("")
 
     a("## Tool health\n")
     # A static scan times each tool; a dynamic one runs each tool once per host
@@ -2701,13 +2737,14 @@ def write_markdown(path, summary, results):
     top = [r for r in results if r["severity"] in ("critical", "high")][:60]
     if top:
         a("## Critical and high findings\n")
-        a("| Sev | Conf | Tools | Location | Finding | Fix | Reference |")
-        a("|---|---:|---|---|---|---|---|")
+        a("| Sev | Conf | Scanners | Claude | Location | Finding | Fix | Reference |")
+        a("|---|---:|---|---|---|---|---|---|")
         for r in top:
             loc = f"`{r['file']}:{r['start_line']}`" if r["file"] else "—"
             title = r["title"].replace("|", "\\|")[:110]
             fix = (r["fix"] or "—").replace("|", "\\|")[:40]
-            a(f"| {r['severity']} | {r['confidence']} | {len(r['tools'])} | {loc} | "
+            a(f"| {r['severity']} | {r['confidence']} | "
+              f"{len([t for t in r['tools'] if t != CLAUDE])} | {claude_cell(r)} | {loc} | "
               f"{title} | {fix} | {primary_reference(r)} |")
         a("")
 
@@ -2832,7 +2869,40 @@ h3.wave{font-size:15px;margin:22px 0 8px}h3.wave .mute{font-weight:400;color:var
 table.plan td ol{margin:0;padding-left:18px}table.plan td{vertical-align:top}
 pre.fixcode{margin:6px 0 0;padding:8px 10px;background:var(--bg);border:1px solid var(--line);
 border-radius:6px;font-size:12px;white-space:pre-wrap;word-break:break-all}
+span.wave{font-size:11px;font-weight:600;border-radius:99px;padding:1px 8px;border:1px solid var(--line);white-space:nowrap}
+span.wave.w0{color:var(--crit);border-color:var(--crit)}span.wave.w1{color:var(--high);border-color:var(--high)}
+span.wave.w2{color:var(--med);border-color:var(--med)}span.wave.w3{color:var(--mute)}
 .quick{font-size:11px;color:var(--ok);border:1px solid var(--ok);border-radius:99px;padding:0 6px}
+.verdict.not_security{color:var(--info);border-color:var(--line);font-style:italic}
+.verdict.claude{color:var(--ok);border-color:var(--ok);margin-left:0}
+.tool.claude{color:var(--ok);border-color:var(--ok)}
+.mute{color:var(--mute)}
+.adj{font-size:11px;color:var(--med);margin-top:2px}
+.controls.second{margin-top:-4px}
+.controls label{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+select{padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);
+color:var(--ink);font-size:12.5px;max-width:230px}
+select.on{border-color:var(--ink);font-weight:600}
+.claudebox{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--ok);
+border-radius:10px;padding:14px 16px;margin:0 0 22px}
+.claudebox h2{margin:0 0 4px}
+.claudebox .editions{margin-bottom:12px}
+.kcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px}
+.kcard{border:1px solid var(--line);border-radius:8px;padding:9px 12px;cursor:pointer;background:var(--bg)}
+.kcard:hover,.kcard.on{border-color:var(--ink)}
+.kcard .n{font-size:22px;font-weight:600;line-height:1.1}
+.kcard .l{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+.kcard.confirmed .n{color:var(--ok)}.kcard.needs_review .n{color:var(--med)}
+.kcard.false_positive .n,.kcard.not_security .n{color:var(--mute)}
+.claudebox table{font-size:12.5px;margin-top:6px}
+.cl{border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:6px;
+padding:10px 12px;margin-top:12px;background:var(--panel)}
+.cl .h{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--mute);margin-bottom:6px}
+.cl p{margin:0 0 8px;max-width:900px}
+.cl ol{margin:4px 0 0;padding-left:18px}
+.cl pre{margin:6px 0 0;padding:8px 10px;background:var(--bg);border:1px solid var(--line);
+border-radius:6px;font-size:12px;white-space:pre-wrap;word-break:break-all}
+.sc{margin-top:12px;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--mute)}
 </style></head><body><div class="wrap">
 <h1>Security scan</h1>
 <div class="sub">__REPO__ · __WHEN__ · __LANGS__ · __DURATION__</div>
@@ -2851,20 +2921,50 @@ __WARN__
   <div class="card"><div class="n">__SBOM__</div><div class="l">SBOM components</div></div>
 </div>
 <div class="bar">__BAR__</div>
+__CLAUDEPANEL__
 
 <div class="controls">
-  <input type="search" id="q" placeholder="Filter by title, file, CWE, CVE, package or tool…">
+  <input type="search" id="q" placeholder="Filter by title, file, CWE, CVE, package, rule or tool…">
   <span class="chip on" data-sev="all">All</span>
   <span class="chip" data-sev="critical">Critical</span>
   <span class="chip" data-sev="high">High</span>
   <span class="chip" data-sev="medium">Medium</span>
   <span class="chip" data-sev="low">Low</span>
-__CATCHIPS__
-  <span class="chip" data-corr="1">2+ tools only</span>
-  <span class="chip" data-fp="1" id="fpchip" style="display:none" title="Findings Claude judged false positive with high confidence">Show false positives</span>
+  <span class="chip" data-sev="info">Info</span>
   <button class="btn" id="xall" type="button">Expand all</button>
-  <span class="chip on" data-w="1" id="wchip" style="display:none" title="Clear location filter"></span>
   <span class="count" id="count"></span>
+</div>
+<div class="controls second">
+__CATCHIPS__
+  <span class="chip" data-corr="1" title="Reported by two or more scanners">2+ scanners only</span>
+  <label>Tool <select id="ftool"><option value="">any</option></select></label>
+  <span id="claudectl" style="display:none;gap:8px;align-items:center;flex-wrap:wrap">
+  <label>Claude <select id="fverdict">
+    <option value="any">any</option>
+    <option value="confirmed">confirmed</option>
+    <option value="needs_review">needs review</option>
+    <option value="false_positive">false positive</option>
+    <option value="not_security">not a security issue</option>
+    <option value="dismissed">false positive or not security (either)</option>
+    <option value="unjudged">not judged</option>
+    <option value="claude_new">found only by Claude</option>
+    <option value="claude_found">found by Claude (all)</option>
+    <option value="sev_disagree">Claude rates severity differently</option>
+  </select></label>
+  <label>Basis <select id="fbasis"><option value="">any</option></select></label>
+  <label>Exposure <select id="fexpo"><option value="">any</option></select></label>
+  <label id="fwavel" style="display:none">Priority <select id="fwave">
+    <option value="">any</option>
+    <option value="quick">quick wins</option>
+    <option value="0">Wave 0 — fix now</option>
+    <option value="1">Wave 1 — this sprint</option>
+    <option value="2">Wave 2 — next sprint</option>
+    <option value="3">Wave 3 — backlog</option>
+    <option value="none">not in the plan</option>
+  </select></label>
+  </span>
+  <span class="chip on" data-w="1" id="wchip" style="display:none" title="Clear location filter"></span>
+  <button class="btn" id="reset" type="button">Reset filters</button>
 </div>
 
 <div class="overflow"><table id="t">
@@ -2872,7 +2972,9 @@ __CATCHIPS__
 <th data-k="severity">Severity<span class="dir"></span></th>
 <th data-k="confidence">Conf.<span class="dir"></span></th>
 <th data-k="cvss_score">CVSS<span class="dir"></span></th>
-<th data-k="corroboration">Tools<span class="dir"></span></th>
+<th data-k="corroboration" title="Which tools reported it">Tools<span class="dir"></span></th>
+<th data-k="priority" id="prth" title="Place in Claude's fix plan: rank and wave" style="display:none">Priority<span class="dir"></span></th>
+<th data-k="claude" id="clth" title="Claude's verdict, or that Claude found it">Claude<span class="dir"></span></th>
 <th data-k="file">Location<span class="dir"></span></th>
 <th data-k="title">Finding<span class="dir"></span></th>
 <th data-k="category">Type<span class="dir"></span></th>
@@ -2904,22 +3006,55 @@ const DATA = __DATA__;
 const CODE = __CODE__;
 const CODETXT = {};
 const SEVO = {critical:0,high:1,medium:2,low:3,info:4};
-let fSev='all', fCat=null, fCorr=false, fFP=false, fWhere=null, sortK='severity', sortDir=1;
+// How the Claude column sorts: its own finds first, then by how firmly it backs a finding.
+const VERDO = {found:0,confirmed:1,needs_review:2,unjudged:3,not_security:4,false_positive:5};
+const VLABEL = {confirmed:'confirmed',needs_review:'needs review',false_positive:'false positive',
+                not_security:'not a security issue'};
+const BLABEL = __BASISLABELS__;
+const CL = 'claude';
+let fWave='', fSev='all', fCat=null, fCorr=false, fWhere=null, fTool='', fVerdict='any',
+    fBasis='', fExpo='', sortK='severity', sortDir=1;
 const tb=document.getElementById('tb'), q=document.getElementById('q');
+const byId={}; DATA.forEach(r=>{byId[r.id]=r;});
 
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+const isClaude=r=>r.tools.indexOf(CL)>=0;
+// Claude calls it a non-issue. The row is dimmed, never hidden or left out of a count.
+const dismissed=r=>{const v=vclass(r);return v==='false_positive'||v==='not_security';};
+const sevDiff=r=>!!(r.triage&&!isClaude(r)&&r.triage.adjusted_severity&&r.triage.adjusted_severity!==r.severity);
+// Where a finding stands with Claude, in one word.
+function vclass(r){ return isClaude(r)?'found':(r.triage?r.triage.verdict:'unjudged'); }
+
+const VMATCH = {
+  any:()=>true,
+  confirmed:r=>vclass(r)==='confirmed', needs_review:r=>vclass(r)==='needs_review',
+  false_positive:r=>vclass(r)==='false_positive', not_security:r=>vclass(r)==='not_security',
+  dismissed:r=>vclass(r)==='false_positive'||vclass(r)==='not_security',
+  unjudged:r=>vclass(r)==='unjudged',
+  claude_new:r=>isClaude(r)&&!(r.overlaps&&r.overlaps.length),
+  claude_found:r=>isClaude(r),
+  sev_disagree:sevDiff,
+};
 
 function match(r){
   if(fSev!=='all' && r.severity!==fSev) return false;
   if(fCat && r.category!==fCat) return false;
-  if(fCorr && r.corroboration<2) return false;
-  if(!fFP && r.triage && r.triage.suppressed) return false;
+  if(fCorr && r.tools.filter(t=>t!==CL).length<2) return false;
+  if(fTool && r.tools.indexOf(fTool)<0) return false;
+  if(!VMATCH[fVerdict](r)) return false;
+  if(fBasis && !(r.triage&&r.triage.basis===fBasis)) return false;
+  if(fExpo && !(r.triage&&r.triage.exposure===fExpo)) return false;
+  if(fWave){
+    const t=r.triage, inPlan=!!(t&&t.plan_rank);
+    if(fWave==='quick' ? !(inPlan&&t.quick_win) : fWave==='none' ? inPlan : !(inPlan&&String(t.wave)===fWave)) return false;
+  }
   if(fWhere!==null && (r.host||r.file)!==fWhere) return false;
   const t=q.value.trim().toLowerCase();
   if(!t) return true;
   return (r.title+' '+r.file+' '+r.host+' '+r.tools.join(' ')+' '+r.cwe.join(' ')+' '+
           r.cve.join(' ')+' '+r.ghsa.join(' ')+' '+r.rules.join(' ')+' '+
-          ((r.package&&r.package.name)||'')+' '+r.category).toLowerCase().includes(t)
+          ((r.package&&r.package.name)||'')+' '+r.category+' '+
+          (r.triage?r.triage.reasoning+' '+(r.triage.verdict||''):'')).toLowerCase().includes(t)
       || codeText(r).includes(t);
 }
 
@@ -2938,7 +3073,13 @@ function codeText(r){
 // chosen column keep the order the report is meant to be read in.
 function cmp(a,b,k){
   if(k==='severity') return SEVO[a.severity]-SEVO[b.severity];
-  if(k==='confidence'||k==='corroboration') return b[k]-a[k];
+  if(k==='priority'){
+    const x=(a.triage&&a.triage.plan_rank)||1e9, y=(b.triage&&b.triage.plan_rank)||1e9;
+    return x-y;
+  }
+  if(k==='claude') return VERDO[vclass(a)]-VERDO[vclass(b)];
+  if(k==='confidence') return b[k]-a[k];
+  if(k==='corroboration') return b.tools.filter(t=>t!==CL).length-a.tools.filter(t=>t!==CL).length;
   // A finding without a CVSS vector has no score, not a score of zero: it sorts
   // to the end either way rather than pretending to be the safest thing here.
   if(k==='cvss_score'){
@@ -2946,6 +3087,23 @@ function cmp(a,b,k){
     return y-x;
   }
   return String(a[k]).localeCompare(String(b[k]));
+}
+
+const WAVES = __WAVES__;
+const hasPlan = DATA.some(r=>r.triage&&r.triage.plan_rank);
+function priorityCell(r){
+  const t=r.triage; if(!t||!t.plan_rank) return '<span class="mute">—</span>';
+  return '<span class="wave w'+t.wave+'" title="'+esc(WAVES[t.wave]||'')+'">#'+t.plan_rank+' · wave '+t.wave+'</span>'+
+    (t.quick_win?' <span class="quick" title="Severe, but under two hours to fix">quick win</span>':'');
+}
+function claudeCell(r){
+  if(isClaude(r)) return '<span class="verdict claude" title="Raised by Claude in its own review of the code">found'+
+      (r.overlaps&&r.overlaps.length?' · scanner also flagged':' · new')+'</span>';
+  if(!r.triage) return '<span class="mute">—</span>';
+  const t=r.triage, why=String(t.reasoning||'').slice(0,240);
+  return '<span class="verdict '+t.verdict+'" title="'+esc(why)+'">'+esc(VLABEL[t.verdict]||t.verdict)+'</span> '+
+      '<span class="conf mute">'+t.confidence+'</span>'+
+      (sevDiff(r)?'<div class="adj" title="Claude rates this differently from the tools">severity → '+esc(t.adjusted_severity)+'</div>':'');
 }
 
 function render(){
@@ -2957,32 +3115,62 @@ function render(){
   });
   tb.innerHTML=rows.map((r,i)=>{
     const loc=r.file?esc(r.file)+(r.start_line?':'+r.start_line:''):'—';
-    const tools=r.tools.map(t=>'<span class="tool">'+esc(t)+'</span>').join('');
-    return '<tr class="row'+(r.triage&&r.triage.suppressed?' fp':'')+'" data-i="'+i+'">'+
+    const tools=r.tools.map(t=>'<span class="tool'+(t===CL?' claude':'')+'">'+esc(t)+'</span>').join('');
+    const nsc=r.tools.filter(t=>t!==CL).length;
+    return '<tr class="row'+(dismissed(r)?' fp':'')+'" data-i="'+i+'">'+
       '<td><span class="sev '+r.severity+'">'+r.severity+'</span></td>'+
       '<td class="conf">'+r.confidence+'</td>'+
       '<td class="cvss">'+(r.cvss_score!=null?r.cvss_score.toFixed(1):'—')+'</td>'+
-      '<td><div class="tools">'+tools+'</div>'+(r.corroboration>1?'<span class="corr">✓ '+r.corroboration+'</span>':'')+'</td>'+
+      '<td><div class="tools">'+tools+'</div>'+(nsc>1?'<span class="corr">✓ '+nsc+'</span>':'')+'</td>'+
+      (hasPlan?'<td>'+priorityCell(r)+'</td>':'')+
+      '<td>'+claudeCell(r)+'</td>'+
       '<td><span class="loc">'+loc+'</span></td>'+
-      '<td>'+esc(r.title)+(r.triage?'<span class="verdict '+r.triage.verdict+'" title="Claude triage, confidence '+r.triage.confidence+'">'+r.triage.verdict.replace('_',' ')+'</span>':'')+'</td>'+
+      '<td>'+esc(r.title)+'</td>'+
       '<td>'+esc(r.category)+'</td></tr>'+
-      '<tr class="detail" id="d'+i+'" style="display:none"><td colspan="7">'+detail(r)+'</td></tr>';
+      '<tr class="detail" id="d'+i+'" style="display:none"><td colspan="9">'+detail(r)+'</td></tr>';
   }).join('');
   document.getElementById('empty').style.display=rows.length?'none':'block';
-  document.getElementById('fpchip').style.display=DATA.some(r=>r.triage&&r.triage.suppressed)?'':'none';
   document.getElementById('count').textContent=rows.length+' of '+DATA.length+' findings';
   document.getElementById('xall').textContent='Expand all';
   const wc=document.getElementById('wchip');
   wc.style.display=fWhere===null?'none':'';
   wc.textContent=fWhere===null?'':'Location: '+fWhere+' ✕';
+  ['ftool','fverdict','fbasis','fexpo','fwave'].forEach(id=>{
+    const el=document.getElementById(id); el.classList.toggle('on',el.value!==''&&el.value!=='any');});
+  document.querySelectorAll('.kcard').forEach(c=>c.classList.toggle('on',c.dataset.v===fVerdict));
   window.__rows=rows;
+}
+
+function claudePanel(r){
+  const t=r.triage; if(!t) return '';
+  const own=isClaude(r);
+  let h='<div class="cl"><div class="h">Claude — '+(own?'found this itself':
+      esc(VLABEL[t.verdict]||t.verdict)+' ('+t.confidence+'/100)'+
+      (t.basis?' · '+esc(BLABEL[t.basis]||t.basis):''))+'</div>';
+  h+='<p>'+esc(t.reasoning||'')+'</p>';
+  if(t.attack_path) h+='<p><b>Attack path:</b> '+esc(t.attack_path)+'</p>';
+  h+='<div class="kv">';
+  const add=(k,v)=>{if(v)h+='<b>'+k+'</b><div>'+v+'</div>';};
+  add('Exposure', esc(t.exposure||''));
+  add('Exploitability', t.exploitability?t.exploitability+'/5':'');
+  add('Effort', esc(t.effort||''));
+  if(sevDiff(r)) add('Severity', 'Claude would rate this <b>'+esc(t.adjusted_severity)+'</b>; the tools said '+esc(r.severity));
+  if(dismissed(r)) add('Status', 'Claude judged this not a vulnerability — it is still counted and listed here');
+  if(t.plan_rank) add('Priority', '<b>#'+t.plan_rank+'</b> in the fix plan — '+esc(WAVES[t.wave]||'')+(t.quick_win?' · <b>quick win</b>':'')+(t.score?' (score '+t.score+')':''));
+  if(own) add('Scanners', r.overlaps&&r.overlaps.length
+      ? 'also flagged here: '+r.overlaps.map(id=>esc(byId[id]?byId[id].title:id)).join('; ')
+      : 'none reported anything at this place — new to the scan');
+  h+='</div>';
+  if(t.fix_steps&&t.fix_steps.length) h+='<div class="sc">Suggested fix</div><ol>'+t.fix_steps.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ol>'+(t.fix_snippet?'<pre>'+esc(t.fix_snippet)+'</pre>':'');
+  return h+'</div>';
 }
 
 function detail(r){
   let h='<div class="desc">'+esc(r.description||r.title)+'</div><div class="kv">';
   const add=(k,v)=>{if(v)h+='<b>'+k+'</b><div>'+v+'</div>';};
+  const sc=r.tools.filter(t=>t!==CL);
   add('Location', r.file?'<code>'+esc(r.file)+(r.start_line?':'+r.start_line:'')+'</code>':'');
-  add('Reported by', r.tools.map(esc).join(', ')+(r.corroboration>1?
+  add('Reported by', isClaude(r)?'Claude (reviewer)':sc.map(esc).join(', ')+(sc.length>1?
       ' — <span class="corr">independently corroborated</span>':' — single source, verify before acting'));
   add('Confidence', r.confidence+'/100');
   add('CWE', r.cwe.map(c=>'<code>'+esc(c)+'</code>').join(' '));
@@ -3003,19 +3191,12 @@ function detail(r){
   const blk=(t,body,pre)=>'<div class="ev"><div class="h">'+t+'</div>'+
       (pre?'<pre>'+body+'</pre>':'<p>'+body+'</p>')+'</div>';
   if(CODE[r.id]) h+=CODE[r.id];
-  if(r.triage){
-    const t=r.triage;
-    h+=blk('Claude triage — '+esc(t.verdict.replace('_',' '))+' ('+t.confidence+'/100)',
-      esc(t.reasoning)+(t.attack_path?'<br><b>Attack path:</b> '+esc(t.attack_path):'')+
-      '<br><b>Exposure:</b> '+esc(t.exposure||'')+' · <b>exploitability:</b> '+t.exploitability+'/5 · <b>effort:</b> '+esc(t.effort||'')+
-      (t.adjusted_severity&&t.adjusted_severity!==r.severity?' · <b>model suggests severity:</b> '+esc(t.adjusted_severity):''),0);
-    if(t.fix_steps&&t.fix_steps.length) h+='<div class="ev"><div class="h">Suggested fix</div><ol>'+t.fix_steps.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ol>'+(t.fix_snippet?'<pre>'+esc(t.fix_snippet)+'</pre>':'')+'</div>';
-  }
   if(r.evidence && r.evidence.length) h+=blk('Evidence', r.evidence.map(esc).join('\\n'), 1);
   if(r.request)  h+=blk('Request', esc(r.request), 1);
   if(r.response) h+=blk('Response', esc(r.response), 1);
   if(r.repro)    h+=blk('Reproduce', esc(r.repro), 1);
   if(r.remediation) h+=blk('Recommendation', esc(r.remediation), 0);
+  h+=claudePanel(r);
   if(r.references && r.references.length){
     h+='<div class="refs"><div class="h">References</div>'+r.references.map(ref=>
       '<a href="'+esc(ref.url)+'" target="_blank" rel="noopener noreferrer">'+
@@ -3023,6 +3204,36 @@ function detail(r){
   }
   return h;
 }
+
+// Filter controls that depend on what the data holds are built from it: a tool,
+// basis or exposure nobody reported is a filter that only ever empties the table.
+function fill(id, values, label){
+  const el=document.getElementById(id);
+  values.forEach(v=>{const o=document.createElement('option'); o.value=v; o.textContent=label?label(v):v; el.appendChild(o);});
+}
+const hasClaude=DATA.some(r=>r.triage);
+fill('ftool', Array.from(new Set([].concat(...DATA.map(r=>r.tools)))).sort());
+fill('fbasis', Array.from(new Set(DATA.map(r=>r.triage&&r.triage.basis).filter(Boolean))).sort(), v=>BLABEL[v]||v);
+fill('fexpo', Array.from(new Set(DATA.map(r=>r.triage&&r.triage.exposure).filter(Boolean))).sort());
+if(hasClaude){ document.getElementById('claudectl').style.display='flex'; }
+else { document.getElementById('clth').style.display='none'; }
+if(hasPlan){
+  document.getElementById('prth').style.display='';
+  document.getElementById('fwavel').style.display='';
+  sortK='priority'; sortDir=1;      // the triaged report opens in fix order
+}
+document.getElementById('fwave').addEventListener('change',e=>{fWave=e.target.value; render();});
+document.getElementById('ftool').addEventListener('change',e=>{fTool=e.target.value; render();});
+document.getElementById('fverdict').addEventListener('change',e=>{fVerdict=e.target.value; render();});
+document.getElementById('fbasis').addEventListener('change',e=>{fBasis=e.target.value; render();});
+document.getElementById('fexpo').addEventListener('change',e=>{fExpo=e.target.value; render();});
+
+// Cards in the Claude panel are filters too: the count is the way in.
+document.querySelectorAll('.kcard').forEach(c=>c.addEventListener('click',()=>{
+  fVerdict=(fVerdict===c.dataset.v)?'any':c.dataset.v;
+  document.getElementById('fverdict').value=fVerdict;
+  render(); document.getElementById('t').scrollIntoView({behavior:'smooth'});
+}));
 
 tb.addEventListener('click',e=>{
   const tr=e.target.closest('tr.row'); if(!tr)return;
@@ -3037,21 +3248,27 @@ document.querySelectorAll('.chip').forEach(c=>c.addEventListener('click',()=>{
     const on=c.classList.toggle('on');
     document.querySelectorAll('.chip[data-cat]').forEach(x=>{if(x!==c)x.classList.remove('on');});
     fCat=on?c.dataset.cat:null;
-  } else if(c.dataset.fp!==undefined){ fFP=c.classList.toggle('on');
   } else if(c.dataset.w!==undefined){ fWhere=null; } else { fCorr=c.classList.toggle('on'); }
   render();
 }));
+function resetFilters(){
+  fSev='all'; fCat=null; fCorr=false; fWhere=null; fTool=''; fVerdict='any';
+  fBasis=''; fExpo=''; fWave=''; q.value='';
+  document.querySelectorAll('.chip[data-sev],.chip[data-cat],.chip[data-corr]').forEach(x=>
+    x.classList.toggle('on',x.dataset.sev==='all'));
+  document.getElementById('ftool').value=''; document.getElementById('fverdict').value='any';
+  document.getElementById('fbasis').value=''; document.getElementById('fexpo').value=''; document.getElementById('fwave').value='';
+}
+document.getElementById('reset').addEventListener('click',()=>{resetFilters(); render();});
 document.querySelectorAll('th[data-k]').forEach(th=>th.addEventListener('click',()=>{
   if(sortK===th.dataset.k) sortDir*=-1; else {sortK=th.dataset.k; sortDir=1;}
   render();
 }));
 // A row of the agreement table shows the findings behind it, whatever filters
 // were set: tools agreeing on a place is not the same as two tools reporting
-// one defect, so the "2+ tools only" chip alone would leave these rows empty.
+// one defect, so the "2+ scanners only" chip alone would leave these rows empty.
 document.querySelectorAll('tr.agree').forEach(tr=>tr.addEventListener('click',()=>{
-  fWhere=tr.dataset.where; fSev='all'; fCat=null; fCorr=false; q.value='';
-  document.querySelectorAll('.chip[data-sev],.chip[data-cat],.chip[data-corr]').forEach(x=>
-    x.classList.toggle('on',x.dataset.sev==='all'));
+  resetFilters(); fWhere=tr.dataset.where;
   render(); document.getElementById('t').scrollIntoView({behavior:'smooth'});
 }));
 document.getElementById('xall').addEventListener('click',e=>{
@@ -3065,7 +3282,56 @@ render();
 </div></body></html>"""
 
 
-def write_html(path, summary, results, snippets=None, fixplan=""):
+def claude_panel_html(summary, results):
+    """The block under the cards that says what Claude added. Empty without triage."""
+    tri = summary.get("triage")
+    if not tri:
+        return ""
+    e = html.escape
+    c = tri["counts"]
+    unjudged = sum(1 for r in results if CLAUDE not in r["tools"] and not r.get("triage"))
+    cards = []
+    if tri["has_triage"]:
+        cards += [("confirmed", c["confirmed"], "Confirmed"),
+                  ("needs_review", c["needs_review"], "Need review"),
+                  ("false_positive", c["false_positive"], "False positives"),
+                  ("not_security", c["not_security"], "Not security"),
+                  ("sev_disagree", tri["severity_disagreements"], "Severity differs")]
+    if tri["has_review"]:
+        cards.append(("claude_new", tri["found_only_by_claude"], "Only Claude found"))
+    if tri["has_triage"]:
+        cards.append(("unjudged", unjudged, "Not judged"))
+    card_html = "".join(
+        f'<div class="kcard {k}" data-v="{k}" title="Filter the table to these"><div class="n">{n}</div>'
+        f'<div class="l">{e(label)}</div></div>' for k, n, label in cards)
+    facts = [f"model {tri.get('model') or 'default'}", f"{tri.get('duration_seconds', 0)}s"]
+    if tri.get("cost_usd") is not None:
+        facts.append(f"${tri['cost_usd']:.2f}")
+    checks = ""
+    if tri.get("checks"):
+        rows = "".join(
+            f"<tr><td>{e(str(k.get('check')))}</td><td>{'found ' + str(k.get('count')) if k.get('found') else 'nothing found'}</td>"
+            f"<td>{e(str(k.get('summary') or ''))}</td></tr>" for k in tri["checks"])
+        checks = ('<table><thead><tr><th>Claude check</th><th>Result</th><th>Summary</th></tr></thead>'
+                  f"<tbody>{rows}</tbody></table>")
+    errs = "".join(f"<li>{e(str(x))}</li>" for x in tri.get("errors", []))
+    roles = []
+    if tri["has_triage"]:
+        roles.append(f'As <b>triage</b> it read this report and annotated {tri["judged"]} scanner '
+                     'findings with context, a verdict and a priority; nothing was removed or hidden')
+    if tri["has_review"]:
+        roles.append(f'As a <b>review tool</b> it read the repository and raised {tri["extra_findings"]} '
+                     f'findings ({tri["found_only_by_claude"]} that no scanner reported)')
+    return (
+        '<div class="claudebox"><h2>Claude</h2>'
+        f'<p class="editions">{". ".join(roles)}. Advisory only: the severity column stays the '
+        f'tools\'. {e(str(tri.get("backend")))} backend · {e(" · ".join(facts))}. '
+        'Click a card to filter; the "Claude" selector below has more.</p>'
+        f'<div class="kcards">{card_html}</div>{checks}'
+        + (f'<ul class="editions">{errs}</ul>' if errs else "") + "</div>")
+
+
+def write_html(path, summary, results, snippets=None, fixplan="", triaged=False):
     """The interactive report; with `snippets` (finding id -> code block markup),
     the full edition, which carries each finding's code."""
     full = snippets is not None
@@ -3154,6 +3420,14 @@ def write_html(path, summary, results, snippets=None, fixplan=""):
                         "leaves this tab. For printing or PDF, open "
                         '<a href="report-printable.html">report-printable.html</a>.')
 
+    if triaged:
+        edition_note = ("Triaged edition — the full report with Claude's second look beside every "
+                        "finding: a verdict, the reasoning, where it sits in the fix plan and how to "
+                        "fix it. It opens in fix order; use the Claude and Priority filters to "
+                        "narrow it. Every finding the tools reported is here: Claude only "
+                        "annotates, it removes nothing. It quotes source code, so handle it like "
+                        'the source. Before triage: <a href="report-full.html">report-full.html</a>.')
+
     def _script_safe(text):
     # Findings quote whatever was actually read: source code for a static
     # scan, whole HTTP responses for a dynamic one. Both carry "</script>",
@@ -3178,6 +3452,7 @@ def write_html(path, summary, results, snippets=None, fixplan=""):
         ("__WHEN__", html.escape(when_text(summary))),
         ("__LANGS__", html.escape(str(summary["scope"] or "no stack detected"))),
         ("__CATCHIPS__", cat_chips),
+        ("__CLAUDEPANEL__", claude_panel_html(summary, results)),
         ("__FIXPLAN__", fixplan),
         ("__EDITIONNOTE__", edition_note),
         ("__HEALTHHEAD__", health_head),
@@ -3197,9 +3472,11 @@ def write_html(path, summary, results, snippets=None, fixplan=""):
 
     # Substituted last and in one pass: the findings and the code quote arbitrary
     # text, and a quoted "__CODE__" must not be expanded by a later replace.
-    payload = {"__DATA__": _script_safe(json.dumps(results, separators=(",", ":"))),
+    payload = {"__BASISLABELS__": json.dumps(BASIS_LABEL),
+               "__WAVES__": json.dumps({k: f"{v[0]} — {v[1]}" for k, v in WAVES.items()}),
+               "__DATA__": _script_safe(json.dumps(results, separators=(",", ":"))),
                "__CODE__": _script_safe(json.dumps(code, separators=(",", ":")))}
-    out = re.sub(r"__DATA__|__CODE__", lambda m: payload[m.group(0)], out)
+    out = re.sub(r"__BASISLABELS__|__WAVES__|__DATA__|__CODE__", lambda m: payload[m.group(0)], out)
 
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(out)
@@ -3301,6 +3578,8 @@ dl.kv dd{margin:0;word-break:break-word}
 code{font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;font-size:9pt;
 background:var(--panel);border:.5pt solid var(--line);border-radius:1mm;padding:0 1.2mm}
 .ev{margin:0 0 2.5mm}
+.ev.claude{border-left:1.2mm solid var(--ok);padding-left:2.5mm}
+.ev.claude ol{margin:1mm 0 0;padding-left:5mm;font-size:9.5pt}
 .ev h5{margin:0 0 1mm;font-size:8pt;text-transform:uppercase;letter-spacing:.07em;
 color:var(--mute);font-weight:600}
 .ev pre{margin:0;padding:2mm 2.5mm;background:var(--panel);border:.5pt solid var(--line);
@@ -3374,11 +3653,41 @@ def _p_table(headers, rows, numeric_from=1):
     return "<table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table>"
 
 
+def _p_claude(r):
+    """Claude's part in a finding, as its own labelled block."""
+    t = r.get("triage")
+    if not t:
+        return ""
+    own = CLAUDE in r["tools"]
+    head = ("Claude — raised by its own review"
+            + (" (a scanner also flagged this place)" if r.get("overlaps") else " (new to the scan)")
+            if own else
+            f"Claude — {VERDICT_LABEL.get(t['verdict'], t['verdict'])} ({t['confidence']}/100)"
+            + (f" · {BASIS_LABEL.get(t.get('basis'), t['basis'])}" if t.get("basis") else ""))
+    parts = [f"<p>{_p_esc(t.get('reasoning') or '')}</p>"]
+    if t.get("attack_path"):
+        parts.append(f"<p><b>Attack path:</b> {_p_esc(t['attack_path'])}</p>")
+    facts = [f"exposure {_p_esc(t.get('exposure') or 'unknown')}",
+             f"exploitability {_p_esc(t.get('exploitability'))}/5",
+             f"effort {_p_esc(t.get('effort') or '?')}"]
+    adj = t.get("adjusted_severity")
+    if adj and adj != r["severity"] and not own:
+        facts.append(f"Claude would rate it <b>{_p_esc(adj)}</b> (tools: {_p_esc(r['severity'])})")
+    if t.get("plan_rank"):
+        facts.append(f"fix plan #{_p_esc(t['plan_rank'])}")
+    parts.append("<p>" + " · ".join(facts) + "</p>")
+    if t.get("fix_steps"):
+        parts.append("<p><b>Suggested fix:</b></p><ol>"
+                     + "".join(f"<li>{_p_esc(x)}</li>" for x in t["fix_steps"]) + "</ol>")
+    return f'<div class="ev claude"><h5>{_p_esc(head)}</h5>{"".join(parts)}</div>'
+
+
 def _p_finding(ref_no, r, code_html=""):
     sev = r["severity"]
-    tools = ", ".join(r["tools"])
-    corr = (f' · <span class="corr">corroborated by {r["corroboration"]} tools</span>'
-            if r["corroboration"] > 1 else " · single source")
+    scanners = [t for t in r["tools"] if t != CLAUDE]
+    tools = ", ".join(scanners) if scanners else "Claude (reviewer)"
+    corr = (f' · <span class="corr">corroborated by {len(scanners)} tools</span>'
+            if len(scanners) > 1 else " · single source")
     loc = (f'{_p_esc(r["file"])}:{r["start_line"]}' if r["start_line"]
            else _p_esc(r["file"])) if r["file"] else "no file location"
 
@@ -3437,16 +3746,7 @@ def _p_finding(ref_no, r, code_html=""):
     evidence += block("Response", r.get("response", ""))
     evidence += block("Reproduce", r.get("repro", ""))
     evidence += block("Recommendation", r.get("remediation", ""), preformatted=False)
-    tri = r.get("triage")
-    if tri:
-        evidence += block(
-            f"Claude triage — {tri['verdict'].replace('_', ' ')} ({tri['confidence']}/100)",
-            tri["reasoning"] + (f" Attack path: {tri['attack_path']}" if tri.get("attack_path") else "")
-            + f" Exposure {tri['exposure']}, exploitability {tri['exploitability']}/5, "
-              f"effort {tri['effort']}."
-            + (" Suggested fix: " + " ".join(f"{n}. {x}" for n, x in enumerate(tri["fix_steps"], 1))
-               if tri.get("fix_steps") else ""),
-            preformatted=False)
+    evidence += _p_claude(r)
 
     return (
         f'<article class="f {sev}" id="{_p_esc(ref_no)}">'
@@ -3461,6 +3761,38 @@ def _p_finding(ref_no, r, code_html=""):
         f"{evidence}"
         f"{refs}</article>"
     )
+
+
+def _p_claude_summary(summary):
+    tri = summary.get("triage")
+    if not tri:
+        return ""
+    c = tri["counts"]
+    out = "<h4>Claude</h4>"
+    if tri["has_triage"]:
+        rows = [[VERDICT_LABEL[v].capitalize(), c[v]] for v in VERDICT_ORDER]
+        rows.append(["Rated at a different severity", tri["severity_disagreements"]])
+        out += ("<p>As <b>triage</b>, Claude read the interactive report and annotated "
+                f"{tri['judged']} scanner findings with context, a verdict of its own and a "
+                "priority. A verdict is advisory: it never changes the tools' severity or "
+                "counts, and no finding was removed or hidden.</p>"
+                + _p_table(["Verdict on scanner findings", "Findings"], rows))
+        if tri["not_judged_over_cap"]:
+            out += f"<p>{tri['not_judged_over_cap']} findings were over the cap and were not triaged.</p>"
+    if tri["has_review"]:
+        out += ("<p>As a <b>review tool</b>, Claude read the repository and raised "
+                f"{tri['extra_findings']} findings of its own: <b>{tri['found_only_by_claude']}</b> "
+                f"at places no scanner reported and {tri['found_with_scanners']} where a scanner "
+                "also flagged the place.</p>")
+    if tri.get("checks"):
+        out += _p_table(["Claude check", "Result", "Summary"],
+                        [[_p_esc(k.get("check")),
+                          f"found {k.get('count')}" if k.get("found") else "nothing found",
+                          _p_esc(k.get("summary") or "")] for k in tri["checks"]],
+                        numeric_from=99)
+    if tri.get("errors"):
+        out += "<p>Errors: " + _p_esc("; ".join(map(str, tri["errors"]))) + "</p>"
+    return out
 
 
 def write_printable_html(path, summary, results, snippets=None, fixplan=""):
@@ -3520,7 +3852,7 @@ def write_printable_html(path, summary, results, snippets=None, fixplan=""):
         '<div class="toc"><b>Contents</b><ol>'
         '<li>Summary — severity, coverage and inventory</li>'
         '<li>Findings — every finding in full, worst first</li>'
-        '<li>How to read this report</li>'
+        + '<li>How to read this report</li>'
         "</ol></div></div>"
     )
 
@@ -3565,6 +3897,7 @@ def write_printable_html(path, summary, results, snippets=None, fixplan=""):
           f"rest on a single tool and should be confirmed before they are acted on. "
           f"Tools disagreed on severity for {summary['disagreements']} findings; the "
           f"highest severity offered is the one shown.</p>"
+        + _p_claude_summary(summary)
         + "<h4>Tool health</h4>"
         + _p_table(tool_head, tool_rows, numeric_from=2)
         + "<h4>Agreement by location</h4>"
@@ -3615,7 +3948,7 @@ def write_printable_html(path, summary, results, snippets=None, fixplan=""):
                 "entry — which is why one finding can name several tools.")
 
     method_section = (
-        '<section id="method"><h2>3 · How to read this report</h2>'
+        f'<section id="method"><h2>3 · How to read this report</h2>'
         "<h4>What produced it</h4>"
         f"<p>{produced}</p>"
         "<h4>Confidence</h4>"
@@ -3885,13 +4218,37 @@ def build_snippets(results, tree, context, max_lines, redact, secret_lines=froze
 
 
 # ---------------------------------------------------------------------------
-# Claude triage (optional): verdicts, extra findings and the fix plan
+# Claude (optional): one more reviewer, in two roles that are kept apart
 # ---------------------------------------------------------------------------
-# triage/triage.py writes findings/triage.json after the first pass over a run;
-# a second pass folds it in here. The verdicts are advisory. A finding the model
-# calls a false positive is flagged and hidden behind a filter, never deleted, and
-# only when the model was confident enough (suppress_min_confidence). Severity
-# stays as the tools reported it; the model's own opinion is shown beside it.
+# Two optional roles, kept apart. triage/triage.py runs either, in its own container.
+#
+#   Review tool  Claude reads the whole repository (read-only) and raises findings
+#                no scanner did, run with the scanners before aggregation. It writes
+#                findings/claude-review.json (--claude-review). They are findings of a
+#                tool called `claude`, shown beside semgrep's and bearer's: the tool
+#                filter isolates them, and "found only by Claude" is the ones no
+#                scanner reported within a few lines.
+#   Triage       After the first aggregation Claude reads report-full.html and
+#                nothing else, and writes findings/triage.json (--triage): for each
+#                finding a verdict, context, exposure/exploitability/effort and a
+#                fix, plus a fix plan. These are annotations keyed by finding id,
+#                attached under `triage`, apart from the scanners' own data. They
+#                never add, remove, hide or re-count a finding, and never change
+#                the tools' severity, confidence or corroboration.
+#
+# Nothing Claude says takes a finding out of a report or a count, or changes the
+# --fail-on gate: that is decided on the tools' findings alone.
+
+CLAUDE = "claude"
+VERDICT_ORDER = ("confirmed", "needs_review", "false_positive", "not_security")
+VERDICT_LABEL = {"confirmed": "confirmed", "needs_review": "needs review",
+                 "false_positive": "false positive", "not_security": "not a security issue"}
+BASIS_LABEL = {"traced_to_sink": "traced to a sink", "live_secret": "live-looking secret",
+               "shipped_dependency": "dependency ships", "test_or_example": "test or example code",
+               "placeholder": "placeholder value", "unreachable": "unreachable",
+               "sanitized": "sanitised / mitigated", "not_security": "no security consequence",
+               "insufficient_context": "not enough context"}
+OVERLAP_LINES = 3   # a Claude finding this close to a scanner's, in the same file, is the same place
 
 WAVES = {0: ("Wave 0 — fix now", "critical and reachable from outside, or trivially exploitable"),
          1: ("Wave 1 — this sprint", "other critical and high findings"),
@@ -3899,87 +4256,154 @@ WAVES = {0: ("Wave 0 — fix now", "critical and reachable from outside, or triv
          3: ("Wave 3 — backlog", "low and informational findings")}
 
 
-def load_triage(path):
+def _load_doc(path, key):
     data = read_json(path) if path and os.path.isfile(path) else None
-    if not isinstance(data, dict) or "verdicts" not in data:
-        return None
-    return data
+    return data if isinstance(data, dict) and key in data else None
+
+
+def load_triage(path):
+    return _load_doc(path, "verdicts")
+
+
+def load_review(path):
+    return _load_doc(path, "extra_findings")
 
 
 def _ai_finding(f):
-    """A model-found finding in the shape every renderer expects."""
+    """A finding Claude raised itself, in the shape every renderer expects."""
     sev = f.get("severity") if f.get("severity") in SEVERITIES else "medium"
     cwe = [f["cwe"]] if f.get("cwe") else []
     return {
         "id": f["id"], "category": f.get("category", "sast"),
-        "title": f"{f['title']} (AI review: {f.get('check', 'check')})",
+        "title": f["title"],
         "description": f.get("reasoning", ""), "severity": sev,
-        "confidence": 70, "corroboration": 1, "tools": ["claude-triage"],
+        "confidence": 70, "corroboration": 1, "tools": [CLAUDE],
         "file": f.get("file", ""), "start_line": int(f.get("line") or 0),
         "end_line": int(f.get("line") or 0), "cwe": cwe, "cve": [], "ghsa": [],
         "package": None, "fix": "", "help_uri": "",
         "snippet": f.get("evidence", ""), "severity_disagreement": [],
-        "rules": [f"claude-triage:{f.get('check', 'check')}"],
+        "rules": [f"{CLAUDE}:{f.get('check', 'review')}"],
         "host": "", "url": "", "evidence": [], "request": "", "response": "",
         "repro": "", "remediation": " ".join(f.get("fix_steps", [])),
         "cvss_vector": "", "cvss_score": None, "refs": [], "references": [],
     }
 
 
-def apply_triage(results, tri):
-    """Attach verdicts, add the model's own findings. Returns (results, stats)."""
-    meta = tri.get("meta", {})
-    verdicts = tri.get("verdicts", {})
-    floor = int(meta.get("suppress_min_confidence", 80))
-    suppress = bool(meta.get("suppress_false_positives", True))
-    hidden = 0
-    for r in results:
-        v = verdicts.get(r["id"])
-        if not v:
-            continue
-        t = {k: v.get(k) for k in ("verdict", "confidence", "reasoning", "attack_path",
-                                    "exposure", "exploitability", "effort",
-                                    "adjusted_severity", "fix_steps", "fix_snippet")}
-        t["suppressed"] = bool(suppress and v.get("verdict") == "false_positive"
-                               and int(v.get("confidence") or 0) >= floor)
-        hidden += t["suppressed"]
-        r["triage"] = t
+def _overlaps(ai, scanner_results):
+    """Ids of scanner findings at the place Claude's finding is about."""
+    if not ai["file"]:
+        return []
+    return [r["id"] for r in scanner_results
+            if r["file"] == ai["file"] and CLAUDE not in r["tools"]
+            and (not ai["start_line"] or not r["start_line"]
+                 or abs(r["start_line"] - ai["start_line"]) <= OVERLAP_LINES)]
+
+
+def apply_review(results, rev):
+    """Add the findings Claude raised as a review tool, each with `overlaps`, the
+    scanner findings at the same place, so "found only by Claude" can be told from
+    "found by Claude and by a scanner". Returns the number added."""
     have = {r["id"] for r in results}
+    scanner_results = list(results)
     added = 0
-    for f in tri.get("extra_findings", []):
+    for f in rev.get("extra_findings", []):
         if f.get("id") and f["id"] not in have:
             r = _ai_finding(f)
-            r["triage"] = {"verdict": "confirmed", "confidence": 70,
+            r["overlaps"] = _overlaps(r, scanner_results)
+            r["triage"] = {"verdict": "confirmed", "basis": "traced_to_sink", "confidence": 70,
                            "reasoning": f.get("reasoning", ""), "attack_path": "",
                            "exposure": f.get("exposure", "unknown"),
                            "exploitability": f.get("exploitability", 3),
                            "effort": f.get("effort", "M"), "adjusted_severity": None,
-                           "fix_steps": f.get("fix_steps", []), "fix_snippet": "",
-                           "suppressed": False}
+                           "fix_steps": f.get("fix_steps", []), "fix_snippet": ""}
             results.append(r)
             added += 1
     results.sort(key=lambda r: (SEV_RANK[r["severity"]], -r["confidence"], r["file"]))
-    return results, {"suppressed": hidden, "added": added, "meta": meta}
+    return added
 
 
-def triage_notice(stats):
-    m = stats["meta"]
-    c = m.get("counts", {})
-    text = (f"Claude triage ({m.get('backend')}, {m.get('context')} context): "
+TRIAGE_FIELDS = ("verdict", "basis", "confidence", "reasoning", "attack_path", "exposure",
+                 "exploitability", "effort", "adjusted_severity", "fix_steps", "fix_snippet",
+                 "score", "plan_rank", "wave", "quick_win")
+
+
+def apply_triage(results, tri):
+    """Attach Claude's annotations to the findings they name. Nothing else: a
+    verdict for an id the report does not have is ignored, and no finding is
+    added, removed or hidden. Returns how many were annotated."""
+    verdicts = tri.get("verdicts", {})
+    n = 0
+    for r in results:
+        if CLAUDE in r["tools"]:
+            continue   # Claude's own findings carry the review's reasoning instead
+        r.pop("triage", None)
+        v = verdicts.get(r["id"])
+        if v:
+            r["triage"] = {k: v.get(k) for k in TRIAGE_FIELDS}
+            n += 1
+    return n
+
+
+def claude_status(tool, meta, produced, over_cap=0):
+    """The tool-health row for a Claude role: judged by the same rule as any tool."""
+    errors = meta.get("errors") or []
+    if errors and not produced:
+        status = "failed"
+    elif errors or over_cap:
+        status = "incomplete"
+    else:
+        status = "ok"
+    row = {"tool": tool, "status": status, "duration": meta.get("duration_seconds", 0)}
+    if errors:
+        row["detail"] = "; ".join(str(e) for e in errors)[:300]
+    return row
+
+
+def claude_summary(results, review, tri):
+    """What Claude adds, as numbers. Either source may be absent."""
+    rm = (review or {}).get("meta", {})
+    tm = (tri or {}).get("meta", {})
+    judged = [r for r in results if r.get("triage") and CLAUDE not in r["tools"]]
+    found = [r for r in results if CLAUDE in r["tools"]]
+    counts = {v: sum(1 for r in judged if r["triage"]["verdict"] == v) for v in VERDICT_ORDER}
+    return {
+        "has_review": review is not None, "has_triage": tri is not None,
+        "backend": tm.get("backend") or rm.get("backend"),
+        "model": tm.get("model") or rm.get("model"), "counts": counts,
+        "judged": len(judged), "triaged": tm.get("triaged"),
+        "requested": tm.get("requested"),
+        "not_judged_over_cap": tm.get("not_triaged_over_cap", 0),
+        "severity_disagreements": sum(
+            1 for r in judged
+            if r["triage"].get("adjusted_severity") not in (None, "", r["severity"])),
+        "extra_findings": len(found),
+        "found_only_by_claude": sum(1 for r in found if not r.get("overlaps")),
+        "found_with_scanners": sum(1 for r in found if r.get("overlaps")),
+        "checks": rm.get("checks", []),
+        "errors": list(rm.get("errors", [])) + list(tm.get("errors", [])),
+        "cost_usd": round(float(rm.get("cost_usd") or 0) + float(tm.get("cost_usd") or 0), 4),
+        "duration_seconds": int(rm.get("duration_seconds") or 0) + int(tm.get("duration_seconds") or 0),
+    }
+
+
+def triage_notice(meta):
+    c = meta.get("counts", {})
+    text = (f"Claude triage ({meta.get('backend')}, from report-full.html only) annotated "
+            f"{meta.get('triaged', 0)} scanner findings: "
             f"{c.get('confirmed', 0)} confirmed, {c.get('needs_review', 0)} need review, "
-            f"{c.get('false_positive', 0)} judged false positive"
-            f" ({stats['suppressed']} hidden behind the filter)")
-    if stats["added"]:
-        text += f"; {stats['added']} extra findings from the additional checks"
-    if m.get("not_triaged_over_cap"):
-        text += f"; {m['not_triaged_over_cap']} findings were over the triage cap and are untriaged"
-    if m.get("errors"):
-        text += f"; {len(m['errors'])} triage errors — see triage.json"
-    return text + ". Advisory: severity above is the scanners', not the model's."
+            f"{c.get('false_positive', 0)} false positives, "
+            f"{c.get('not_security', 0)} not security issues. No finding was removed")
+    if meta.get("not_triaged_over_cap"):
+        text += f"; {meta['not_triaged_over_cap']} findings were over the cap and not triaged"
+    if meta.get("errors"):
+        text += f"; {len(meta['errors'])} errors — see triage.json"
+    return text + ". Advisory: the severity column is the tools', not Claude's."
 
 
 def visible_plan(tri, results):
-    ids = {r["id"] for r in results if not (r.get("triage") or {}).get("suppressed")}
+    """The plan, limited to ids the report still has (a stale triage.json from an
+    earlier scan of the same directory must not point at findings that are gone)."""
+    ids = {r["id"] for r in results}
     plan = []
     for it in tri.get("plan", []):
         keep = [i for i in it["finding_ids"] if i in ids]
@@ -3988,12 +4412,12 @@ def visible_plan(tri, results):
     return plan
 
 
-def fixplan_html(plan, stats):
+def fixplan_html(plan, meta):
     if not plan:
         return ""
     e = html.escape
     out = ['<h2 id="fixplan">Fix plan</h2>',
-           f'<p class="editions">{e(triage_notice(stats))} Items are ranked by '
+           f'<p class="editions">{e(triage_notice(meta))} Items are ranked by '
            'severity × exploitability × exposure, divided by effort; findings that '
            'one change fixes are grouped. Effort: S under 2 h, M about a day, '
            'L several days.</p>']
@@ -4025,33 +4449,6 @@ def fixplan_html(plan, stats):
     return "\n".join(out)
 
 
-def write_fixplan_md(path, plan, stats):
-    L = ["# Fix plan\n", f"> {triage_notice(stats)}\n"]
-    for wave in sorted(WAVES):
-        items = [i for i in plan if i["wave"] == wave]
-        if not items:
-            continue
-        title, why = WAVES[wave]
-        L.append(f"## {title}\n\n_{why} · about {sum(i['est_hours'] for i in items)} h_\n")
-        L.append("| # | Fix | Severity | Exposure | Effort | Findings |")
-        L.append("|---:|---|---|---|---|---:|")
-        for i in items:
-            qw = " ⚡" if i["quick_win"] else ""
-            L.append(f"| {i['rank']} | {i['title']}{qw} | {i['severity']} | "
-                     f"{i['exposure']} | {i['effort']} | {len(i['finding_ids'])} |")
-        L.append("")
-        for i in items:
-            L.append(f"**{i['rank']}. {i['title']}**  ")
-            if i["locations"]:
-                L.append("Where: " + ", ".join(f"`{w}`" for w in i["locations"][:6]) + "  ")
-            L.extend(f"{n}. {s}" for n, s in enumerate(i["steps"], 1))
-            if i.get("snippet"):
-                L.append("\n```\n" + i["snippet"] + "\n```")
-            L.append("")
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(L))
-
-
 def main():
     ap = argparse.ArgumentParser(
         description="Aggregate sastkit or dastkit tool output into one report set")
@@ -4072,9 +4469,13 @@ def main():
                     help="longest stretch of code shown for one finding")
     ap.add_argument("--no-full-report", action="store_true",
                     help="do not write report-full.html")
+    ap.add_argument("--claude-review", default="",
+                    help="claude-review.json written by the Claude review tool; adds "
+                         "its findings, as the tool `claude`")
     ap.add_argument("--triage", default="",
-                    help="triage.json written by the Claude triage step; adds "
-                         "verdicts, extra findings and the fix plan")
+                    help="triage.json written by the Claude triage step; annotates "
+                         "the scanners' findings and adds the fix plan. Never adds, "
+                         "removes or hides a finding")
     ap.add_argument("--no-redact", action="store_true",
                     help="show credentials in the code of secrets findings")
     args = ap.parse_args()
@@ -4143,18 +4544,32 @@ def main():
     # secret, and must not surface through some other finding's context lines.
     secret_lines = secret_line_set(results)
 
-    # Claude triage, when a second pass is asked for it. The gate above has
-    # already looked at the scanners' findings alone: a model's opinion can add to
-    # the report but can never make a failing scan pass.
+    # Claude, when asked for. The gate above has already looked at the tools'
+    # findings alone: a model's opinion can add to the report but can never make
+    # a failing scan pass.
+    review = load_review(args.claude_review)
+    if args.claude_review and review is None:
+        warn(f"{args.claude_review} is missing or unreadable; reporting without the Claude review")
     tri = load_triage(args.triage)
-    tri_stats = None
     if args.triage and tri is None:
         warn(f"{args.triage} is missing or unreadable; reporting without triage")
+    tri_summary = None
+    if review is not None:
+        added = apply_review(results, review)
+        tool_status = [t for t in tool_status if t.get("tool") != CLAUDE] \
+            + [claude_status(CLAUDE, review.get("meta", {}), added)]
+        print(f"  claude review: {added} findings of its own", file=sys.stderr)
+    tri_summary = claude_summary(results, review, None) if review is not None else None
+    # Triage annotates a copy: report.html, report-printable.html and report-full.html
+    # stay exactly what the tools (and the review tool) reported, so report-full.html
+    # is always the same input to triage, and report-triaged.html is the one place
+    # its annotations are shown.
+    triaged = None
     if tri is not None:
-        results, tri_stats = apply_triage(results, tri)
-        print(f"  triage: {sum(1 for r in results if r.get('triage'))} verdicts, "
-              f"{tri_stats['suppressed']} hidden as false positives, "
-              f"{tri_stats['added']} extra findings", file=sys.stderr)
+        triaged = copy.deepcopy(results)
+        annotated = apply_triage(triaged, tri)
+        assert len(triaged) == len(results)   # triage annotates; it never removes
+        print(f"  claude triage: {annotated} findings annotated", file=sys.stderr)
 
     hidden = {s: 0 for s in SEVERITIES}
     if reported != set(SEVERITIES):
@@ -4162,6 +4577,8 @@ def main():
             if r["severity"] not in reported:
                 hidden[r["severity"]] += 1
         results = [r for r in results if r["severity"] in reported]
+        if triaged is not None:
+            triaged = [r for r in triaged if r["severity"] in reported]
         print(f"  severity filter: reporting {', '.join(s for s in SEVERITIES if s in reported)}; "
               f"{sum(hidden.values())} findings not shown", file=sys.stderr)
 
@@ -4174,26 +4591,40 @@ def main():
         "version": manifest.get("version", "1.0.0"),
         "kit": kit,
     }
-    # Findings the model dismissed with confidence stay in the interactive
-    # reports (behind a filter) but are not counted, graded or printed.
-    shown = [r for r in results if not (r.get("triage") or {}).get("suppressed")]
-    all_results, results = results, shown
-    summary = summarise(results, meta, sbom, tool_status)
-    summary["scan_timestamp"] = manifest.get("timestamp")
-    summary["scan_started_at"] = manifest.get("started_at")
-    summary["scan_finished_at"] = manifest.get("finished_at")
-    summary["filter"] = {"severities": [s for s in SEVERITIES if s in reported],
-                         "hidden": {s: n for s, n in hidden.items() if n}}
+    def make_summary(rs, status, claude):
+        sm = summarise(rs, meta, sbom, status)
+        sm["scan_timestamp"] = manifest.get("timestamp")
+        sm["scan_started_at"] = manifest.get("started_at")
+        sm["scan_finished_at"] = manifest.get("finished_at")
+        sm["filter"] = {"severities": [s for s in SEVERITIES if s in reported],
+                        "hidden": {s: n for s, n in hidden.items() if n}}
+        if claude is not None:
+            sm["triage"] = claude
+        return sm
+
+    summary = make_summary(results, tool_status, tri_summary)
+    t_summary, plan, fixplan = None, [], ""
+    if triaged is not None:
+        tm = tri.get("meta", {})
+        t_status = [t for t in tool_status if t.get("tool") != "claude-triage"] \
+            + [claude_status("claude-triage", tm, sum(1 for r in triaged if r.get("triage")),
+                             tm.get("not_triaged_over_cap", 0))]
+        plan = visible_plan(tri, triaged)
+        t_summary = make_summary(triaged, t_status, dict(claude_summary(triaged, review, tri),
+                                                         plan_items=len(plan)))
+        fixplan = fixplan_html(plan, tm)
 
     # Layout of a run directory: the three HTML reports at its root, the tools'
     # native output in raw/, and every other artefact — findings.json, the
     # summaries, the SARIF files — in findings/.
     fdir = os.path.join(args.results, "findings")
     os.makedirs(fdir, exist_ok=True)
+    # findings.json and summary.json carry the annotations when there is triage;
+    # the reports other than report-triaged.html do not.
     with open(os.path.join(fdir, "findings.json"), "w", encoding="utf-8") as fh:
-        json.dump({"summary": summary, "findings": results}, fh, indent=2)
+        json.dump({"summary": t_summary or summary, "findings": triaged or results}, fh, indent=2)
     with open(os.path.join(fdir, "summary.json"), "w", encoding="utf-8") as fh:
-        json.dump(summary, fh, indent=2)
+        json.dump(t_summary or summary, fh, indent=2)
     with open(os.path.join(fdir, KITS[kit]["sarif_name"]), "w",
               encoding="utf-8") as fh:
         json.dump(build_sarif(results, meta), fh, indent=1)
@@ -4201,35 +4632,26 @@ def main():
         with open(os.path.join(fdir, "merged.sarif"), "w", encoding="utf-8") as fh:
             json.dump({"$schema": "https://json.schemastore.org/sarif-2.1.0.json",
                        "version": "2.1.0", "runs": sarif_runs}, fh, indent=1)
-    plan, fixplan = [], ""
-    if tri_stats is not None:
-        plan = visible_plan(tri, results)
-        fixplan = fixplan_html(plan, tri_stats)
-        write_fixplan_md(os.path.join(fdir, "fix-plan.md"), plan, tri_stats)
-        summary["triage"] = {k: tri_stats["meta"].get(k) for k in
-                             ("backend", "context", "counts", "triaged", "cost_usd")}
-        summary["triage"].update(suppressed=tri_stats["suppressed"],
-                                 extra_findings=tri_stats["added"], plan_items=len(plan))
-        with open(os.path.join(fdir, "findings.json"), "w", encoding="utf-8") as fh:
-            json.dump({"summary": summary, "findings": all_results}, fh, indent=2)
-        with open(os.path.join(fdir, "summary.json"), "w", encoding="utf-8") as fh:
-            json.dump(summary, fh, indent=2)
     write_markdown(os.path.join(fdir, "summary.md"), summary, results)
-    write_html(os.path.join(args.results, "report.html"), summary, all_results,
-               fixplan=fixplan)
+    write_html(os.path.join(args.results, "report.html"), summary, results)
     write_printable_html(os.path.join(args.results, "report-printable.html"),
-                         summary, results, fixplan=fixplan)
+                         summary, results)
 
     if not args.no_full_report:
         tree = SourceTree(args.source)
         if args.source and not tree.available():
             warn(f"no source tree at {args.source}; report-full.html will show only "
                  "the snippets the tools captured")
-        snippets = build_snippets(all_results, tree, max(0, args.context_lines),
+        snippets = build_snippets(results, tree, max(0, args.context_lines),
                                   max(1, args.max_snippet_lines), not args.no_redact,
                                   secret_lines)
         write_html(os.path.join(args.results, "report-full.html"),
-                   summary, all_results, snippets=snippets, fixplan=fixplan)
+                   summary, results, snippets=snippets)
+        if triaged is not None:
+            write_html(os.path.join(args.results, "report-triaged.html"),
+                       t_summary, triaged, snippets=snippets, fixplan=fixplan, triaged=True)
+    elif triaged is not None:
+        warn("triage given with --no-full-report: report-triaged.html needs the code, not written")
 
     print(f"  {summary['total']} findings · grade {summary['grade']} · "
           f"{summary['corroborated']} corroborated", file=sys.stderr)

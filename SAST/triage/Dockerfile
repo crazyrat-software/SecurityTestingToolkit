@@ -1,8 +1,10 @@
-# Claude triage: Claude Code, plus the one script that drives it.
+# Claude (review tool and triage): Claude Code, plus the one script that drives both.
 #
-# triage.py is baked in rather than bind-mounted, so the only host paths this
-# container sees are the repository (read-only) and the run's findings/ directory.
-# Pin the Claude Code release with SK_TRIAGE_CLAUDE_VERSION in config/sastkit.conf.
+# triage.py is baked in rather than bind-mounted, so the only host paths a
+# container of this image sees are what sastkit mounts for the role it runs:
+# `review` gets the repository (read-only) and findings/; `triage` gets
+# report-full.html (read-only) and a scratch directory, and no repository.
+# Pin the Claude Code release with SK_CLAUDE_VERSION in config/sastkit.conf.
 FROM node:22-slim
 
 ARG CLAUDE_CODE_VERSION=latest

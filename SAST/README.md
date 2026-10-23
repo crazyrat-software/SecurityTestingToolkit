@@ -299,63 +299,111 @@ outside the tree it is reading. Vulnerability databases persist between runs in
 its image at build time rather than bind-mounted, so the report step does not need
 a third mount either.
 
-## Claude triage and the fix plan
+## Claude: a review tool and a triage agent
 
-An optional last step. After the scanners have run and the findings are
-correlated, Claude Code reviews them in a container of its own. It does three
-things:
+Claude Code can take part in a scan in two separate roles. Each is **optional, off
+by default** and switched on on its own, because each sends code to a model
+provider. They differ in what Claude is allowed to see.
 
-1. **Triage** — every finding at the severities you choose gets a verdict
-   (`confirmed`, `false_positive` or `needs_review`), the reasoning, and the attack
-   path from input to sink.
-2. **Extra checks** — questions put to the whole repository that no scanner asks,
-   such as *"is a Polish PESEL hard-coded anywhere?"*. What they find becomes
-   ordinary findings, marked as coming from `claude-triage`.
-3. **Fix plan** — confirmed work is grouped (one upgrade that closes six CVEs is one
-   item), ranked, and cut into waves: **0** fix now, **1** this sprint, **2** next
-   sprint, **3** backlog. Each item has ordered steps, a code suggestion where one
-   helps, an effort of S / M / L, and the quick wins are marked. The ranking is
-   arithmetic done by the toolkit, not by the model — severity × exploitability ×
-   exposure ÷ effort — so the same answers always give the same order.
+| | Review tool | Triage |
+|---|---|---|
+| Turn on | `SK_CLAUDE_REVIEW=1` or `--claude-review` | `SK_TRIAGE=1` or `--triage` |
+| Runs | with the scanners, before the report is written | after every tool and the first report |
+| Sees | **the whole repository**, read-only (`Read`, `Grep`, `Glob`) | **`report-full.html` only**: no repository, no `raw/`, no tools at all |
+| Does | raises findings no scanner did | adds context, a verdict and a priority to the findings already in the report |
+| Can it remove a finding? | n/a | **No.** It cannot add, remove, hide or re-count one |
+| On an existing scan | `sastkit review <repo>` | `sastkit triage <repo>` |
 
-It appears as a *Fix plan* section in the reports, a verdict beside each finding,
-`findings/fix-plan.md` for a ticket or a pull request, and `findings/triage.json`.
+**Review tool.** A tool called `claude`, with its own row in *Tool health* and its
+own filter. It reads the repository and reports what it can trace from an
+attacker-controlled source to a dangerous sink (a general review, on by default
+within the tool, `SK_CLAUDE_REVIEW_GENERAL`) plus optional named checks such as
+*"is a Polish PESEL hard-coded anywhere?"*. The report tells **found only by
+Claude** from **found by Claude where a scanner also flagged the place**. It is told
+nothing about what the scanners found.
+
+**Triage.** A second pair of eyes on the finished report. For each finding (at the
+severities you choose) it adds:
+
+- **context and a verdict** — `confirmed`, `needs review`, `false positive`, or
+  `not a security issue`, with a **basis** (traced to a sink, test or example code,
+  placeholder, unreachable, sanitised, not enough context, …), a confidence, the
+  reasoning and the attack path. Claude is not told how many tools agreed: that is a
+  claim to check, not evidence. Where the quoted code is not enough to decide it says
+  *needs review* rather than guess.
+- **priority** — exposure, exploitability, effort and a fix, then a **fix plan**:
+  confirmed work is grouped (one upgrade that closes six CVEs is one item), ranked,
+  and cut into waves: **0** fix now, **1** this sprint, **2** next sprint, **3**
+  backlog. The ranking is arithmetic done by the toolkit, not by the model —
+  severity × exploitability × exposure ÷ effort — so the same answers always give
+  the same order.
+
+Triage is annotation only. A verdict sits beside the tools' data; it never changes
+their tool list, severity, confidence, corroboration, the counts or the grade. A
+finding Claude calls a false positive stays in every report, dimmed and labelled,
+with its reasoning, and is only left out of the fix plan. Claude's own review
+findings are not triaged. Triage needs `report-full.html`, so it is written whenever
+triage is on, even with `SK_REPORT_FULL=0`.
+
+**`report-triaged.html`** is where triage shows up: `report-full.html` (same style,
+same code under every finding, same search and filters) with Claude's second look
+beside each finding. It opens in **fix order**. The table gains a *Priority* column
+(rank and wave, plus a *quick win* tag) and the Claude column shows the verdict and
+confidence; click a row for the reasoning, attack path, exposure, exploitability,
+effort and ordered fix steps next to the code. A *Claude* panel above the table
+counts verdicts, and each count is a filter. The filter row has **Claude** (any
+verdict, *false positive or not security*, *not judged*, *found only by Claude*,
+*rates severity differently*), **Priority** (a wave, *quick wins*, *not in the plan*),
+**Basis**, **Exposure**, **Tool**, severity, category and search (which also searches
+Claude's reasoning). The *Fix plan* below the table groups the work into waves.
+`report-full.html`, `report.html` and the printable report are not changed by
+triage, so triage always reads the same input; they do include the review tool's
+findings. `findings/triage.json` and `findings/claude-review.json` are everything
+Claude returned, and `findings/findings.json` carries the triage annotations.
 
 ```
 export CLAUDE_CODE_OAUTH_TOKEN=...        # from `claude setup-token`
-sastkit scan ~/code/api --triage          # scan, then triage
+sastkit scan ~/code/api --claude-review   # scanners + Claude reading the repository
+sastkit scan ~/code/api --triage          # scanners, then triage of report-full.html
+sastkit scan ~/code/api --claude-review --triage
+sastkit review ~/code/api                 # review the newest existing scan's repository
 sastkit triage ~/code/api                 # triage the newest existing scan
 ```
 
-Everything is configured in section 10 of `config/sastkit.conf`; it is **off by
-default**, because it sends source code to a model provider.
+Settings are in sections 10 (review tool and shared) and 11 (triage) of
+`config/sastkit.conf`.
 
 | Setting | What it does |
 |---|---|
-| `SK_TRIAGE_BACKEND` | `subscription` (a Claude seat, no API credits), `api`, `bedrock` or `vertex`. Credentials come from the environment, are passed to the container by name, and are never read from config. |
-| `SK_TRIAGE_CONTEXT` | `repo`: Claude can search the read-only repository, which finds reachability and is required for the extra checks. `snippets`: no tools at all, only the quoted code. |
+| `SK_CLAUDE_REVIEW`, `SK_CLAUDE_REVIEW_GENERAL` | Run the review tool; include its general security review. |
+| `SK_CLAUDE_CHECKS`, `SK_CLAUDE_CUSTOM_CHECKS` | Built-in checks (`pesel payment-cards iban pii-in-logs hardcoded-secrets weak-crypto authz`) and your own `name=instruction` pairs. |
+| `SK_TRIAGE` | Run triage on `report-full.html`. |
 | `SK_TRIAGE_SEVERITIES`, `SK_TRIAGE_MAX_FINDINGS` | What is triaged, and a cap on cost. Code defects go before dependency advisories. |
-| `SK_TRIAGE_CHECKS`, `SK_TRIAGE_CUSTOM_CHECKS` | Built-in checks (`pesel payment-cards iban pii-in-logs hardcoded-secrets weak-crypto authz`) and your own `name=instruction` pairs. |
-| `SK_TRIAGE_EXPOSURE`, `SK_TRIAGE_APP_CONTEXT` | Tell it where the application runs and what it is, so the plan reflects real exposure. |
-| `SK_TRIAGE_SUPPRESS_FP`, `…_MIN_CONFIDENCE` | Hide confident false positives behind a filter and out of the counts. They are never deleted. |
-| `SK_TRIAGE_MODEL`, `SK_TRIAGE_CLAUDE_VERSION` | Model, and the pinned Claude Code release in the image. |
+| `SK_CLAUDE_BACKEND` | `subscription` (a Claude seat, no API credits), `api`, `bedrock` or `vertex`. Credentials come from the environment, are passed to the container by name, and are never read from config. |
+| `SK_CLAUDE_EXPOSURE`, `SK_CLAUDE_APP_CONTEXT` | Tell it where the application runs and what it is, so the plan reflects real exposure. |
+| `SK_CLAUDE_MODEL`, `SK_CLAUDE_VERSION` | Model, and the pinned Claude Code release in the image. |
+| `SK_CLAUDE_REVIEW_REQUIRED`, `SK_TRIAGE_REQUIRED` | Make a failure of that step exit 4 instead of finishing without it. |
 
-**What it is trusted with.** The repository is untrusted and its text reaches the
-model, so the model is given read-only tools at most (`Read`, `Grep`, `Glob`: no
-shell, no web, no MCP), must answer to a JSON schema, and is told that code is data,
-not instructions. The container is read-only and unprivileged, sees the repository
-read-only, and sees only the run's `findings/` directory — not `raw/`. A scanned
-repository cannot set any `SK_TRIAGE_*` key.
+**What it is trusted with.** The repository and the report both quote untrusted
+text that reaches the model, so the model is given read-only tools at most (review:
+`Read`, `Grep`, `Glob`; triage: none; never a shell, web or MCP), must answer to a
+JSON schema, and is told that what it reads is data, not instructions. The
+containers are read-only and unprivileged and never see `raw/` or other runs. Only
+the review container sees the repository; the triage container gets
+`report-full.html` read-only and a scratch directory for its answer. A scanned
+repository cannot set any `SK_CLAUDE_*` or `SK_TRIAGE_*` key.
 
-Verdicts are advisory. The `--fail-on` gate is decided on the scanners' findings
-and a model cannot change it; severity stays as the tools reported it, with the
-model's own opinion shown beside it. A false positive is flagged and hidden, so a
-wrong call is visible and reversible.
+Everything Claude says is advisory. The `--fail-on` gate is decided on the tools'
+findings and a model cannot change it; severity stays as the tools reported it, with
+the model's own opinion shown beside it. Claude's review findings do count toward
+the grade, but like any single-source finding they are marked as resting on one
+tool.
 
 Limits worth knowing: `bridge` networking lets the container reach any host, so for a
-true allow-list point `SK_TRIAGE_NETWORK` at a network your firewall or proxy
-restricts to the provider's endpoint. In `repo` context the model can read any file
-in the repository, secrets included. And a model can be wrong, which is the reason
+true allow-list point `SK_CLAUDE_NETWORK` at a network your firewall or proxy
+restricts to the provider's endpoint. The review tool can read any file in the
+repository, secrets included; triage sees only what the report quotes (secrets are
+masked there unless you turned that off). And a model can be wrong, which is the reason
 for the human-readable reasoning on every verdict.
 
 ## The report module is shared with dastkit

@@ -49,7 +49,10 @@ ${C_BOLD}COMMANDS${C_RESET}
   report <target>    Re-aggregate an existing scan: a run directory, a repository,
                      its name (newest run), or <name>/<timestamp>
   triage <target>    Run the Claude triage on an existing scan (same targets as
-                     report): verdicts, extra checks and a prioritised fix plan
+                     report): it reads report-full.html only and adds context,
+                     verdicts and a prioritised fix plan; no finding is removed
+  review <target>    Run Claude as a code-review tool on an existing scan: it reads
+                     the whole repository and adds findings of its own
   build              Build the locally-built images (bandit + SARIF, aggregator)
   pull               Pull the vendors' tool images
   update             build + pull, then refresh the vulnerability databases
@@ -78,7 +81,11 @@ ${C_BOLD}SCAN OPTIONS${C_RESET}
       --timeout <sec>    Per-tool wall-clock limit (default $SK_TOOL_TIMEOUT)
       --platform <p>     Force a platform, e.g. linux/amd64
       --no-report        Leave raw output only, skip aggregation
-      --triage           Finish with the Claude triage and fix plan (config section 10)
+      --claude-review    Claude as a review tool, with access to the whole repository
+                         (config section 10)
+      --no-claude-review Skip it even if SK_CLAUDE_REVIEW=1
+      --triage           Finish with Claude triage of report-full.html and a fix plan
+                         (config section 11)
       --no-triage        Skip it even if SK_TRIAGE=1
       --debug            Print every docker command
 
@@ -163,8 +170,8 @@ cmd_build() {
   # image lacks.
   local pair name dockerfile ctx failed=""
   local pairs="bandit:$IMG_BANDIT report:$IMG_REPORT"
-  # The triage image is only worth building where triage is switched on.
-  [ "${SK_TRIAGE:-0}" = "1" ] && pairs="$pairs triage:$IMG_TRIAGE"
+  # The Claude image is only worth building where review or triage is switched on.
+  { [ "${SK_TRIAGE:-0}" = "1" ] || [ "${SK_CLAUDE_REVIEW:-0}" = "1" ]; } && pairs="$pairs triage:$IMG_TRIAGE"
   # Bearer's own image only exists for amd64; elsewhere build it from the
   # vendor's release binary.
   sk_bearer_vendor_image_runs || pairs="bearer:$IMG_BEARER_LOCAL $pairs"
@@ -196,7 +203,7 @@ cmd_build() {
     [ "$name" = "report" ] && lbl=(--label "kit.engine.sha256=$(sk_engine_digest)")
     [ "$name" = "bandit" ] && lbl=(--build-arg "BASE=$IMG_BANDIT_BASE")
     [ "$name" = "triage" ] && lbl=(--label "kit.triage.sha256=$(sk_triage_digest)" \
-                                   --build-arg "CLAUDE_CODE_VERSION=${SK_TRIAGE_CLAUDE_VERSION:-latest}")
+                                   --build-arg "CLAUDE_CODE_VERSION=${SK_CLAUDE_VERSION:-latest}")
     [ "$name" = "bearer" ] && lbl=(--build-arg "BEARER_VERSION=$BEARER_VERSION")
     if docker build "${plat[@]+"${plat[@]}"}" "${lbl[@]+"${lbl[@]}"}" \
          -t "$image" -f "$dockerfile" "$ctx" \
@@ -379,20 +386,25 @@ cmd_doctor() {
 
   [ "$missing" = "1" ] && info "run: sastkit update"
 
-  info "Claude triage"
+  info "Claude (review tool, triage)"
+  if [ "${SK_CLAUDE_REVIEW:-0}" = "1" ]; then
+    ok "review tool enabled (SK_CLAUDE_REVIEW=1): reads the whole repository"
+  else
+    step "review tool off — set SK_CLAUDE_REVIEW=1 or pass --claude-review to scan (the whole repository is sent to the model provider)"
+  fi
   if [ "${SK_TRIAGE:-0}" = "1" ]; then
-    ok "enabled (SK_TRIAGE=1): backend ${SK_TRIAGE_BACKEND:-subscription}, context ${SK_TRIAGE_CONTEXT:-repo}, severities ${SK_TRIAGE_SEVERITIES:-critical high}"
+    ok "triage enabled (SK_TRIAGE=1): reads report-full.html only, severities ${SK_TRIAGE_SEVERITIES:-critical high}"
   else
-    step "off — set SK_TRIAGE=1 or pass --triage to scan (source code is sent to the model provider)"
+    step "triage off — set SK_TRIAGE=1 or pass --triage to scan (report-full.html is sent to the model provider)"
   fi
-  if sk_triage_preflight 2>/dev/null; then
-    ok "credentials for backend '${SK_TRIAGE_BACKEND:-subscription}' present in the environment"
+  if sk_claude_preflight 2>/dev/null; then
+    ok "credentials for backend '${SK_CLAUDE_BACKEND:-subscription}' present in the environment"
   else
-    warn "backend '${SK_TRIAGE_BACKEND:-subscription}' is not ready:"
-    sk_triage_preflight 2>&1 | sed 's/^/    /' >&2 || true
+    warn "backend '${SK_CLAUDE_BACKEND:-subscription}' is not ready:"
+    sk_claude_preflight 2>&1 | sed 's/^/    /' >&2 || true
   fi
-  sk_image_present "$IMG_TRIAGE" && ok "triage image ($IMG_TRIAGE)" \
-    || step "triage image not built yet — it is built on first use, or: SK_TRIAGE=1 sastkit build"
+  sk_image_present "$IMG_TRIAGE" && ok "Claude image ($IMG_TRIAGE)" \
+    || step "Claude image not built yet — it is built on first use, or: SK_TRIAGE=1 sastkit build"
   return 0
 }
 
@@ -483,7 +495,7 @@ cmd_scan() {
   # an explicit flag always outranks both the global and the repo-local config.
   local cli_parallel="" cli_failon="" cli_minconf="" cli_timeout="" \
         cli_platform="" cli_offline="" cli_autodetect="" cli_severity="" \
-        cli_full="" cli_triage=""
+        cli_full="" cli_triage="" cli_review=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -499,6 +511,8 @@ cmd_scan() {
       --offline)            cli_offline=1; shift ;;
       --all-tools)          cli_autodetect=0; shift ;;
       --no-report)          no_report=1; shift ;;
+      --claude-review)      cli_review=1; shift ;;
+      --no-claude-review)   cli_review=0; shift ;;
       --triage)             cli_triage=1; shift ;;
       --no-triage)          cli_triage=0; shift ;;
       --debug)              SK_DEBUG=1; shift ;;
@@ -522,6 +536,12 @@ cmd_scan() {
   [ -n "$cli_autodetect" ] && SK_AUTODETECT="$cli_autodetect"
   [ -n "$cli_severity" ]   && SK_REPORT_SEVERITIES="$cli_severity"
   [ -n "$cli_full" ]       && SK_REPORT_FULL="$cli_full"
+  # Triage reads report-full.html and nothing else, so it needs it.
+  if [ "${SK_TRIAGE:-0}" = "1" ] && [ "${SK_REPORT_FULL:-1}" != "1" ]; then
+    warn "triage reads report-full.html — writing it although SK_REPORT_FULL=0"
+    SK_REPORT_FULL=1
+  fi
+  [ -n "$cli_review" ]     && SK_CLAUDE_REVIEW="$cli_review"
   [ -n "$cli_triage" ]     && SK_TRIAGE="$cli_triage"
 
   sk_check_gate_and_severities
@@ -677,6 +697,16 @@ cmd_scan() {
     return 0
   fi
 
+  # ---- Claude as a review tool ---------------------------------------------
+  # One more tool, run with the whole repository to read. Its findings go into
+  # the first aggregation like any scanner's. A failure never stops the scan.
+  local review_rc=0
+  if [ "${SK_CLAUDE_REVIEW:-0}" = "1" ]; then
+    mkdir -p "$SK_RESULTS/findings"
+    sk_run_review "$SK_RESULTS"
+    review_rc=$?
+  fi
+
   # ---- aggregate ---------------------------------------------------------
   info "Aggregating and correlating"
   sk_ensure_report_image "$IMG_REPORT" || die "could not build the aggregator image"
@@ -685,9 +715,10 @@ cmd_scan() {
   local agg_rc=$?
 
   # ---- triage ------------------------------------------------------------
-  # Claude reviews the correlated findings, then the reports are written again
-  # with its verdicts and the fix plan. The gate result above stands: it was
-  # decided on the scanners' findings, and a model's opinion cannot change it.
+  # After every tool has run and the reports exist, Claude reads report-full.html
+  # (and only that), then the reports are written again with its annotations and
+  # the fix plan. No finding is removed. The gate result above stands: it was
+  # decided on the tools' findings, and a model's opinion cannot change it.
   local triage_rc=0
   if [ "${SK_TRIAGE:-0}" = "1" ]; then
     sk_fix_perms "$SK_RESULTS"
@@ -703,37 +734,65 @@ cmd_scan() {
   step "$SK_RESULTS/report-printable.html  print, or export to PDF"
   [ -f "$SK_RESULTS/report-full.html" ] && \
     step "$SK_RESULTS/report-full.html       every finding with its code"
-  [ -f "$SK_RESULTS/findings/fix-plan.md" ] && \
-    step "$SK_RESULTS/findings/fix-plan.md   prioritised remediation plan (Claude triage)"
+  [ -f "$SK_RESULTS/report-triaged.html" ] && \
+    step "$SK_RESULTS/report-triaged.html    report-full.html plus Claude's triage beside every finding"
   step "$SK_RESULTS/findings/summary.md    for pull requests"
   step "$SK_RESULTS/findings/findings.json correlated findings"
   step "$SK_RESULTS/findings/sastkit.sarif for code scanning upload"
   [ -f "$SK_RAW/sbom.cdx.json" ] && step "$SK_RAW/sbom.cdx.json           CycloneDX SBOM"
   log ""
-  log "  open $SK_RESULTS/report.html"
+  if [ -f "$SK_RESULTS/report-triaged.html" ]; then
+    log "  open $SK_RESULTS/report-triaged.html"
+  else
+    log "  open $SK_RESULTS/report.html"
+  fi
 
   if [ "$agg_rc" = "2" ]; then
     err "gate failed: findings at or above '$SK_FAIL_ON'"
     return 2
   fi
   [ "$agg_rc" != "0" ] && return "$agg_rc"
+  [ "$review_rc" != "0" ] && [ "${SK_CLAUDE_REVIEW_REQUIRED:-0}" = "1" ] && return 4
   [ "$triage_rc" != "0" ] && [ "${SK_TRIAGE_REQUIRED:-0}" = "1" ] && return 4
   return 0
 }
 
+# The provider the source or the report is sent to, for the warning.
+sk_claude_provider() {
+  case "${SK_CLAUDE_BACKEND:-subscription}" in
+    subscription|api) echo "Anthropic";; bedrock) echo "AWS Bedrock";; vertex) echo "Google Vertex AI";; esac
+}
+
+# Claude as a review tool. Does not rewrite the reports: the caller aggregates
+# next (scan, review). A failure leaves the run as it was.
+sk_run_review() {
+  local run="$1"
+  info "Claude review (${SK_CLAUDE_BACKEND:-subscription}, whole repository, read-only)"
+  warn "the whole repository leaves this machine for $(sk_claude_provider)"
+  if ! sk_review "$run"; then
+    warn "Claude review did not complete — the reports carry no findings from it"
+    return 1
+  fi
+  ok "Claude review: $run/findings/claude-review.json"
+  return 0
+}
+
 # Triage a run and rewrite its reports with the result. A failure leaves the
-# first-pass reports in place: they are complete, just without verdicts.
+# first-pass reports in place: they are complete, just without annotations.
 sk_run_triage() {
   local run="$1"
-  info "Claude triage (${SK_TRIAGE_BACKEND:-subscription}, ${SK_TRIAGE_CONTEXT:-repo} context, ${SK_TRIAGE_SEVERITIES:-critical high})"
-  warn "source code leaves this machine for $(case "${SK_TRIAGE_BACKEND:-subscription}" in
-        subscription|api) echo "Anthropic";; bedrock) echo "AWS Bedrock";; vertex) echo "Google Vertex AI";; esac)"
+  info "Claude triage (${SK_CLAUDE_BACKEND:-subscription}, report-full.html only, ${SK_TRIAGE_SEVERITIES:-critical high})"
+  warn "report-full.html, with the code it quotes, leaves this machine for $(sk_claude_provider)"
+  if [ ! -f "$run/report-full.html" ]; then
+    warn "triage reads report-full.html and $run has none (SK_REPORT_FULL=0?) — skipping"
+    return 1
+  fi
   if ! sk_triage "$run"; then
     warn "triage did not complete — the reports below carry no verdicts or fix plan"
     return 1
   fi
   sk_aggregate "$run" || true
-  ok "triage applied: $run/findings/fix-plan.md"
+  ok "triage applied: $run/report-triaged.html"
   return 0
 }
 
@@ -913,12 +972,17 @@ cmd_report() {
 
   sk_ensure_report_image "$IMG_REPORT" || die "could not build the aggregator image"
 
-  if [ "${SK_TRIAGE_LOCATE_ONLY:-0}" = "1" ]; then
+  if [ -n "${SK_CLAUDE_LOCATE_ONLY:-}" ]; then
     [ -f "$SK_RESULTS/findings/findings.json" ] \
       || die "no findings in $SK_RESULTS — run: sastkit report $SK_RESULTS first"
-    [ -n "${SK_REPO:-}" ] || die "the scanned repository is not available; triage needs it (repo or snippets context)"
     sk_fix_perms "$SK_RESULTS"
-    sk_run_triage "$SK_RESULTS" || return 1
+    if [ "$SK_CLAUDE_LOCATE_ONLY" = "review" ]; then
+      [ -n "${SK_REPO:-}" ] || die "the scanned repository is not available; the Claude review needs it"
+      sk_run_review "$SK_RESULTS" || return 1
+      sk_aggregate "$SK_RESULTS" || true
+    else
+      sk_run_triage "$SK_RESULTS" || return 1
+    fi
     sk_fix_perms "$SK_RESULTS"
     return 0
   fi
@@ -930,19 +994,21 @@ cmd_report() {
   return $rc
 }
 
-cmd_triage() {
-  local arg=""
+# Resolving the target is exactly what `report` does; reuse it by asking it only
+# to locate the run, then run Claude on that.
+cmd_claude_on_run() {
+  local mode="$1" arg=""; shift
   while [ $# -gt 0 ]; do
     case "$1" in
       -*) die "unknown option: $1" ;;
       *)  arg="$1"; shift ;;
     esac
   done
-  [ -n "$arg" ] || die "usage: sastkit triage <repo|run-dir|name|name/timestamp>"
-  # Resolving the target is exactly what `report` does; reuse it by asking it
-  # only to locate the run, then triage that.
-  SK_TRIAGE_LOCATE_ONLY=1 cmd_report "$arg" || return $?
+  [ -n "$arg" ] || die "usage: sastkit $mode <repo|run-dir|name|name/timestamp>"
+  SK_CLAUDE_LOCATE_ONLY="$mode" cmd_report "$arg" || return $?
 }
+cmd_triage() { cmd_claude_on_run triage "$@"; }
+cmd_review() { cmd_claude_on_run review "$@"; }
 
 # ---------------------------------------------------------------------------
 main() {
@@ -953,6 +1019,7 @@ main() {
     scan)     cmd_scan "$@" ;;
     report)   cmd_report "$@" ;;
     triage)   cmd_triage "$@" ;;
+    review)   cmd_review "$@" ;;
     build)    cmd_build ;;
     pull)     cmd_pull ;;
     update)   cmd_update ;;

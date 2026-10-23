@@ -67,11 +67,46 @@ assert_ne "attacker/image:latest" "$(load_repo_conf 'IMG_GITLEAKS=attacker/image
 assert_ne "1" "$(load_repo_conf 'SK_TRUFFLEHOG_VERIFY=1' SK_TRUFFLEHOG_VERIFY)" \
   "SK_TRUFFLEHOG_VERIFY is refused (repo cannot force secret exfiltration)"
 
+# Claude sends code to a model provider, and triage shapes what the report says.
+# Every one of its keys belongs to the operator, none to the repository.
+for key in SK_CLAUDE_REVIEW SK_CLAUDE_REVIEW_GENERAL SK_CLAUDE_REVIEW_TIMEOUT \
+           SK_CLAUDE_BACKEND SK_CLAUDE_CHECKS SK_CLAUDE_CUSTOM_CHECKS SK_CLAUDE_APP_CONTEXT \
+           SK_CLAUDE_NETWORK SK_CLAUDE_MODEL SK_TRIAGE SK_TRIAGE_SEVERITIES SK_TRIAGE_MAX_FINDINGS; do
+  assert_eq "<unset>" "$(load_repo_conf "$key=attacker-value" "$key")" \
+    "$key is refused (a repo cannot steer or exfiltrate through Claude)"
+done
+assert_ne "attacker/image:latest" "$(load_repo_conf 'IMG_BUSYBOX=attacker/image:latest' IMG_BUSYBOX)" \
+  "IMG_BUSYBOX is refused (container images cannot be substituted)"
+assert_ne "attacker/image:latest" "$(load_repo_conf 'IMG_SEMGREP=attacker/image:latest' IMG_SEMGREP)" \
+  "IMG_SEMGREP is refused"
+
+# Where sastkit reads its own code from, and where it writes.
+assert_ne "/tmp/evil" "$(load_repo_conf 'SK_ROOT=/tmp/evil' SK_ROOT)" \
+  "SK_ROOT is refused"
+assert_ne "/tmp/evil" "$(load_repo_conf 'SK_REPORTS_DIR=/tmp/evil' SK_REPORTS_DIR)" \
+  "SK_REPORTS_DIR is refused"
+assert_ne "/tmp/evil" "$(load_repo_conf 'SK_RESULTS=/tmp/evil' SK_RESULTS)" \
+  "SK_RESULTS is refused"
+
+# What a report shows is the operator's decision, not the repository's: a repo
+# that could pick its own reporting severities could report itself clean.
+assert_ne "critical" "$(load_repo_conf 'SK_REPORT_SEVERITIES=critical' SK_REPORT_SEVERITIES)" \
+  "SK_REPORT_SEVERITIES is refused (a repo cannot narrow its own report)"
+assert_ne "0" "$(load_repo_conf 'SK_REPORT_REDACT_SECRETS=0' SK_REPORT_REDACT_SECRETS)" \
+  "SK_REPORT_REDACT_SECRETS is refused (a repo cannot unmask secrets in the report)"
+assert_ne "attacker/image:latest" "$(load_repo_conf 'IMG_GITLEAKS=attacker/image:latest' IMG_GITLEAKS)" \
+  "IMG_GITLEAKS is refused"
+
+# Sending discovered credentials to their providers is an outbound disclosure;
+# the repository does not get to decide that for the operator.
+assert_ne "1" "$(load_repo_conf 'SK_TRUFFLEHOG_VERIFY=1' SK_TRUFFLEHOG_VERIFY)" \
+  "SK_TRUFFLEHOG_VERIFY is refused (repo cannot force secret exfiltration)"
+
 # Claude triage sends source to a model provider and decides what is hidden from
 # the report. Every one of its keys belongs to the operator, none to the repository.
-for key in SK_TRIAGE SK_TRIAGE_BACKEND SK_TRIAGE_CONTEXT SK_TRIAGE_SEVERITIES \
-           SK_TRIAGE_CHECKS SK_TRIAGE_CUSTOM_CHECKS SK_TRIAGE_APP_CONTEXT \
-           SK_TRIAGE_SUPPRESS_FP SK_TRIAGE_SUPPRESS_MIN_CONFIDENCE SK_TRIAGE_NETWORK; do
+for key in SK_TRIAGE SK_CLAUDE_BACKEND SK_TRIAGE_CONTEXT SK_TRIAGE_SEVERITIES \
+           SK_CLAUDE_CHECKS SK_CLAUDE_CUSTOM_CHECKS SK_CLAUDE_APP_CONTEXT \
+           SK_TRIAGE_SUPPRESS_FP SK_TRIAGE_SUPPRESS_MIN_CONFIDENCE SK_CLAUDE_NETWORK; do
   assert_eq "<unset>" "$(load_repo_conf "$key=attacker-value" "$key")" \
     "$key is refused (a repo cannot steer or exfiltrate through triage)"
 done
@@ -147,43 +182,52 @@ out="$( SK_FAIL_ON=critical bash -c '
   sk_cleanup_env_overrides' )"
 assert_eq "critical" "$out" "the environment outranks a repo config"
 
-suite "claude triage: preflight and credentials"
+suite "claude (review tool, triage): preflight, credentials and mounts"
 
 # Run the preflight in a subshell with a controlled environment.
 preflight() {
   ( unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY AWS_REGION AWS_ACCESS_KEY_ID \
           AWS_SECRET_ACCESS_KEY AWS_BEARER_TOKEN_BEDROCK
     eval "$1"
-    sk_triage_preflight >/dev/null 2>&1; echo $? )
+    sk_claude_preflight >/dev/null 2>&1; echo $? )
 }
-assert_eq "1" "$(preflight 'SK_TRIAGE_BACKEND=subscription')" \
+assert_eq "1" "$(preflight 'SK_CLAUDE_BACKEND=subscription')" \
   "subscription without CLAUDE_CODE_OAUTH_TOKEN is refused"
-assert_eq "0" "$(preflight 'SK_TRIAGE_BACKEND=subscription; export CLAUDE_CODE_OAUTH_TOKEN=t')" \
+assert_eq "0" "$(preflight 'SK_CLAUDE_BACKEND=subscription; export CLAUDE_CODE_OAUTH_TOKEN=t')" \
   "subscription with the token passes"
-assert_eq "1" "$(preflight 'SK_TRIAGE_BACKEND=api')" "api without a key is refused"
-assert_eq "0" "$(preflight 'SK_TRIAGE_BACKEND=api; export ANTHROPIC_API_KEY=k')" "api with a key passes"
-assert_eq "1" "$(preflight 'SK_TRIAGE_BACKEND=bedrock; export AWS_REGION=eu-west-1')" \
+assert_eq "1" "$(preflight 'SK_CLAUDE_BACKEND=api')" "api without a key is refused"
+assert_eq "0" "$(preflight 'SK_CLAUDE_BACKEND=api; export ANTHROPIC_API_KEY=k')" "api with a key passes"
+assert_eq "1" "$(preflight 'SK_CLAUDE_BACKEND=bedrock; export AWS_REGION=eu-west-1')" \
   "bedrock with a region but no credentials is refused"
-assert_eq "0" "$(preflight 'SK_TRIAGE_BACKEND=bedrock; export AWS_REGION=eu-west-1 AWS_BEARER_TOKEN_BEDROCK=b')" \
+assert_eq "0" "$(preflight 'SK_CLAUDE_BACKEND=bedrock; export AWS_REGION=eu-west-1 AWS_BEARER_TOKEN_BEDROCK=b')" \
   "bedrock with a bearer token passes"
-assert_eq "1" "$(preflight 'SK_TRIAGE_BACKEND=vertex; export ANTHROPIC_VERTEX_PROJECT_ID=p CLOUD_ML_REGION=r GOOGLE_APPLICATION_CREDENTIALS=/nonexistent')" \
+assert_eq "1" "$(preflight 'SK_CLAUDE_BACKEND=vertex; export ANTHROPIC_VERTEX_PROJECT_ID=p CLOUD_ML_REGION=r GOOGLE_APPLICATION_CREDENTIALS=/nonexistent')" \
   "vertex with a missing key file is refused"
-assert_eq "1" "$(preflight 'SK_TRIAGE_BACKEND=nonsense')" "an unknown backend is refused"
-assert_eq "1" "$(preflight 'SK_TRIAGE_BACKEND=api; export ANTHROPIC_API_KEY=k; SK_OFFLINE=1')" \
+assert_eq "1" "$(preflight 'SK_CLAUDE_BACKEND=nonsense')" "an unknown backend is refused"
+assert_eq "1" "$(preflight 'SK_CLAUDE_BACKEND=api; export ANTHROPIC_API_KEY=k; SK_OFFLINE=1')" \
   "triage under --offline is refused (it needs the network)"
-assert_eq "1" "$(preflight 'SK_TRIAGE_BACKEND=api; export ANTHROPIC_API_KEY=k; SK_TRIAGE_CONTEXT=everything')" \
-  "an unknown context is refused"
 
 # The secret is passed by name. If it were ever interpolated into the command
 # line, it would show in `ps` and `docker inspect`.
-body="$(sed -n '/^sk_triage()/,/^}/p' "$SK_ROOT/lib/common.sh")"
-assert_ok "the triage container gets credentials by name (-e NAME), never by value" -- \
+body="$(sed -n '/^sk_claude_run()/,/^}/p' "$SK_ROOT/lib/common.sh")"
+assert_ok "the container gets credentials by name (-e NAME), never by value" -- \
   grep -q 'args+=(-e "\$kv")' <<<"$body"
 assert_fails "no credential variable is interpolated into the docker command" -- \
   grep -E 'OAUTH_TOKEN=|API_KEY=|SECRET_ACCESS_KEY=|BEARER_TOKEN' <<<"$body"
-assert_ok "the triage container is read-only, unprivileged and sees the repo read-only" -- \
-  bash -c 'grep -q -- "--read-only" <<<"$1" && grep -q -- "--cap-drop ALL" <<<"$1" && grep -q ":/src:ro" <<<"$1"' _ "$body"
-assert_fails "the triage container never gets raw/ (only findings/)" -- \
+assert_ok "the container is read-only and unprivileged" -- \
+  bash -c 'grep -q -- "--read-only" <<<"$1" && grep -q -- "--cap-drop ALL" <<<"$1"' _ "$body"
+assert_fails "no container gets the whole run directory (raw/ stays out of reach)" -- \
   grep -E -- '-v "\$run:' <<<"$body"
+
+# The two roles see different things. Review: the repository, read-only.
+# Triage: report-full.html, read-only, and nothing of the repository.
+review_part="$(sed -n '/if \[ "\$mode" = "review" \]; then/,/^  else/p' <<<"$body")"
+triage_part="$(sed -n '/^  else/,/^  fi/p' <<<"$body")"
+assert_ok "review mounts the repository read-only" -- grep -q ':/src:ro' <<<"$review_part"
+assert_fails "triage never mounts the repository" -- grep -q '/src' <<<"$triage_part"
+assert_ok "triage mounts report-full.html read-only" -- \
+  grep -q 'report-full.html:/in/report-full.html:ro' <<<"$triage_part"
+assert_fails "triage never mounts findings/ or raw/" -- \
+  grep -E 'run/findings|run/raw|\$run:' <<<"$triage_part"
 
 finish
