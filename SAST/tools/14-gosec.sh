@@ -12,6 +12,13 @@ tool_precision=65
 tool_desc="Go security analyzer"
 
 tool_run() {
+  # No Go source means nothing to analyse; gosec would exit 1 with no output.
+  # 78 tells the runner this is "not applicable", not a failure.
+  if [ -z "$(find "$SK_REPO" \( -name .git -o -name node_modules -o -name vendor \) -prune -o -name '*.go' -print -quit 2>/dev/null)" ]; then
+    echo "no Go files in the repository"
+    return 78
+  fi
+
   local cache; cache="$(sk_cache_volume gomod)"
   SK_ENV_ARGS="GOPATH=/tmp/go GOMODCACHE=/gomodcache GOFLAGS=-mod=mod GOTOOLCHAIN=local"
   export SK_ENV_ARGS

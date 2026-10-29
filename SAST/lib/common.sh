@@ -462,6 +462,12 @@ sk_docker_run() {
 # killing the `docker run` client does not reliably stop the container, so the
 # watchdog removes the container by name.
 # Usage: sk_timeout <seconds> <container-name> <command...>
+# Last non-blank line of a file, trimmed to a console-sized reason.
+sk_last_line() {
+  [ -s "$1" ] || return 0
+  grep -v '^[[:space:]]*$' "$1" | tail -n 1 | cut -c1-160
+}
+
 sk_timeout() {
   local secs="$1"; shift
   local cname="$1"; shift

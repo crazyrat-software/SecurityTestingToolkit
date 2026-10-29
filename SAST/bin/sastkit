@@ -465,8 +465,13 @@ run_one_tool() {
 
     # A scanner exiting non-zero usually means "findings were present", not
     # "the run failed". Treat missing output as the real failure signal.
+    local reason=""
     if [ "$rc" -eq 0 ]; then
       status="ok"
+    elif [ "$rc" -eq 78 ]; then
+      # EX_CONFIG, used by a tool_run to say "nothing here for me to scan".
+      status="skipped"
+      reason="$(sk_last_line "$SK_RAW/.$tool_id.log")"
     elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ] || [ "$rc" -eq 143 ]; then
       # 124: timeout(1); 137/143: the watchdog's docker rm / SIGTERM. Anything
       # else above 124 (255 for an image that cannot execute on this CPU, say) is
@@ -476,17 +481,51 @@ run_one_tool() {
       status="ok"
     else
       status="failed"
+      reason="$(sk_last_line "$SK_RAW/.$tool_id.log")"
+      [ -n "$reason" ] || reason="exit $rc with no output and no log"
     fi
 
-    printf '%s\t%s\t%s\t%s\n' "$tool_id" "$status" "$((ended - started))" "$rc" \
+    printf '%s\t%s\t%s\t%s\t%s\n' "$tool_id" "$status" "$((ended - started))" "$rc" "$reason" \
       > "$SK_RAW/.status.$tool_id"
 
     case "$status" in
-      ok)      ok      "$tool_name ($((ended - started))s)" ;;
+      ok)      ok      "$tool_name finished ($((ended - started))s)" ;;
+      skipped) step    "$tool_name not run: ${reason:-nothing to scan}" ;;
       timeout) warn    "$tool_name timed out after ${SK_TOOL_TIMEOUT}s" ;;
-      *)       err     "$tool_name failed (exit $rc) — see raw/.$tool_id.log" ;;
+      *)       err     "$tool_name failed (exit $rc): $reason — see raw/.$tool_id.log" ;;
     esac
   )
+}
+
+# One line per tool saying which of four things happened: it ran and found
+# something, it ran and found nothing, it failed or timed out, or it was not
+# run (and why). Read from the status files, so it is the same story the report
+# tells. KEEP_RAW=0 removes them, in which case there is nothing to print.
+sk_print_tool_outcomes() {
+  local raw="$1" findings="$2" sf id st dur rc reason n
+  ls "$raw"/.status.* >/dev/null 2>&1 || return 0
+  info "Tool results"
+  for sf in "$raw"/.status.*; do
+    [ -f "$sf" ] || continue
+    IFS=$'\t' read -r id st dur rc reason < "$sf"
+    case "$st" in
+      ok)
+        n="$(python3 -c "
+import json,sys
+try: print(json.load(open(sys.argv[1]))['summary']['by_tool'].get(sys.argv[2], 0))
+except Exception: print('?')
+" "$findings" "$id" 2>/dev/null)"
+        case "$n" in
+          '?') ok "$id: finished (finding count unavailable)" ;;
+          0)   ok "$id: finished, no findings" ;;
+          *)   ok "$id: finished, $n findings" ;;
+        esac ;;
+      skipped)  step "$id: not run — ${reason:-out of scope}" ;;
+      no-image) warn "$id: not run — ${reason:-image unavailable}" ;;
+      timeout)  warn "$id: timed out after ${dur}s" ;;
+      *)        err  "$id: FAILED (exit ${rc:-?}) — ${reason:-see raw/.$id.log}" ;;
+    esac
+  done
 }
 
 cmd_scan() {
@@ -612,11 +651,14 @@ cmd_scan() {
     else
       [ "$SK_ENABLE" != "all" ] && { sk_contains "$tool_id" "$SK_ENABLE" || continue; }
     fi
-    sk_contains "$tool_id" "$skip $SK_DISABLE" && continue
+    if sk_contains "$tool_id" "$skip $SK_DISABLE"; then
+      printf '%s\tskipped\t0\t0\tdisabled by --skip or config\n' "$tool_id" > "$SK_RAW/.status.$tool_id"
+      continue
+    fi
 
     if ! sk_tool_applies "$SK_LANGS"; then
       skipped="$skipped $tool_id"
-      printf '%s\tskipped\t0\t0\n' "$tool_id" > "$SK_RAW/.status.$tool_id"
+      printf '%s\tskipped\t0\t0\tno %s detected\n' "$tool_id" "$tool_langs" > "$SK_RAW/.status.$tool_id"
       continue
     fi
 
@@ -625,7 +667,7 @@ cmd_scan() {
         :
       elif [ "${SK_SKIP_MISSING_IMAGES:-1}" = "1" ]; then
         warn "$tool_id: image $tool_image unavailable — skipping"
-        printf '%s\tno-image\t0\t0\n' "$tool_id" > "$SK_RAW/.status.$tool_id"
+        printf '%s\tno-image\t0\t0\timage %s unavailable\n' "$tool_id" "$tool_image" > "$SK_RAW/.status.$tool_id"
         continue
       else
         die "$tool_id: image $tool_image unavailable"
@@ -681,7 +723,7 @@ cmd_scan() {
     local first=1 sf id st dur rc
     for sf in "$SK_RAW"/.status.*; do
       [ -f "$sf" ] || continue
-      IFS=$'\t' read -r id st dur rc < "$sf"
+      IFS=$'\t' read -r id st dur rc _ < "$sf"
       [ "$first" = "1" ] || printf ',\n'
       first=0
       printf '    {"tool": "%s", "status": "%s", "duration": %s, "exit_code": %s}' \
@@ -728,6 +770,8 @@ cmd_scan() {
 
   [ "${SK_KEEP_RAW:-1}" = "1" ] || rm -rf "$SK_RAW"
   sk_fix_perms "$SK_RESULTS"
+
+  sk_print_tool_outcomes "$SK_RAW" "$SK_RESULTS/findings/findings.json"
 
   info "Reports"
   step "$SK_RESULTS/report.html            search, sort and filter"
@@ -822,6 +866,8 @@ cmd_selftest() {
 
   local findings; findings="$(sk_latest_run "$(sk_repo_dir_for "$sample")")/findings/findings.json"
   [ -f "$findings" ] || die "self-test produced no findings.json at $findings"
+
+  sk_print_tool_outcomes "$(dirname "$(dirname "$findings")")/raw" "$findings"
 
   info "Repository immutability"
   if [ -z "$before" ]; then
