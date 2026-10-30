@@ -62,6 +62,7 @@ def results_dir(tmp_path, scan_dir):
     """A writable copy of the fixture scan, laid out as a real one leaves it."""
     out = tmp_path / "scan"
     shutil.copytree(scan_dir, out)
+    shutil.rmtree(out / "findings", ignore_errors=True)
     for stale in out.glob("*.html"):
         stale.unlink()
     for stale in list(out.glob("*.json")) + list(out.glob("*.sarif")) + list(out.glob("*.md")):

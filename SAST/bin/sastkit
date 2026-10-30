@@ -472,11 +472,16 @@ run_one_tool() {
       # EX_CONFIG, used by a tool_run to say "nothing here for me to scan".
       status="skipped"
       reason="$(sk_last_line "$SK_RAW/.$tool_id.log")"
-    elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ] || [ "$rc" -eq 143 ]; then
+    elif [ "$rc" -eq 124 ] || { [ "$rc" -eq 137 ] || [ "$rc" -eq 143 ]; } \
+         && [ $((ended - started)) -ge $((SK_TOOL_TIMEOUT - 5)) ]; then
       # 124: timeout(1); 137/143: the watchdog's docker rm / SIGTERM. Anything
       # else above 124 (255 for an image that cannot execute on this CPU, say) is
-      # a failure, and calling it a timeout would hide the real cause.
+      # a failure, and calling it a timeout would hide the real cause. 137/143
+      # well before the limit is the kernel OOM killer, not the watchdog.
       status="timeout"
+    elif [ "$rc" -eq 137 ]; then
+      status="failed"
+      reason="killed (exit 137) after $((ended - started))s, before the ${SK_TOOL_TIMEOUT}s limit: likely out of memory (SK_MEMORY=${SK_MEMORY})"
     elif ls "$SK_RAW/$tool_id".* >/dev/null 2>&1; then
       status="ok"
     else
@@ -587,7 +592,7 @@ cmd_scan() {
 
   export SK_PARALLEL SK_TOOL_TIMEOUT SK_PLATFORM SK_OFFLINE SK_AUTODETECT \
          SK_MEMORY SK_CPUS SK_PIDS_LIMIT SK_TMPFS_SIZE SK_EXCLUDES SK_DEBUG \
-         SK_SEMGREP_RULES SK_SEMGREP_LANG_RULES SK_SEMGREP_UPLOAD \
+         SK_SEMGREP_RULES SK_SEMGREP_LANG_RULES SK_SEMGREP_UPLOAD SK_SEMGREP_REPO_NAME SK_SEMGREP_REPO_PREFIX \
          SK_TRIVY_SCANNERS SK_TRUFFLEHOG_VERIFY
   sk_require_docker
 

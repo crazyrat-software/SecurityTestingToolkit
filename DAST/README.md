@@ -153,7 +153,7 @@ Recon on its own, when you want to decide the scope yourself:
 ./bin/dastkit.sh recon example.com
 ```
 
-It prints the discovered hosts, writes them to `reports/<scan-id>/hosts.txt`,
+It prints the discovered hosts, writes them to `reports/<target>/latest/hosts.txt`,
 and hands you the exact `scan --hosts "..."` command to run next.
 
 ### Long scans: pause, resume, watch
@@ -164,7 +164,7 @@ runner is a resumable task queue, so it does not have to be one sitting:
 ```bash
 ./bin/dastkit.sh list                 # every scan, with progress and PAUSED flags
 ./bin/dastkit.sh status               # the latest scan: metadata, task table, last log tail
-./bin/dastkit.sh status scan-example-com-20260909-101500
+./bin/dastkit.sh status example-com/20260909T101500Z
 ./bin/dastkit.sh pause                # stop after the current task
 ./bin/dastkit.sh resume               # pick up where it stopped
 ```
@@ -215,8 +215,8 @@ suspiciously empty one.
 
 ```bash
 ./bin/dastkit.sh report               # re-render the latest scan
-./bin/dastkit.sh report scan-example-com-20260909-101500
-open reports/scan-example-com-20260909-101500/report.html
+./bin/dastkit.sh report example-com/20260909T101500Z
+open reports/example-com/20260909T101500Z/report.html
 ```
 
 `report` re-parses the raw tool output and rebuilds the whole set. It touches no
@@ -232,7 +232,7 @@ target, so it is safe to run repeatedly — and it is what you run after editing
 ./bin/dastkit.sh pin / unpin          # freeze the pulled images to digests, or float again
 ./bin/dastkit.sh selftest             # prove every web tool still finds things
 ./bin/dastkit.sh clean                # remove leftover dastkit containers
-./bin/dastkit.sh clean <scan-id> --all   # containers AND that scan's data and report
+./bin/dastkit.sh clean <run> --all   # containers AND that scan's data and report
 ```
 
 `clean` without `--all` never deletes evidence.
@@ -244,31 +244,38 @@ Exit codes: `0` clean · `1` invocation or infrastructure error · `2` the
 
 ## Output
 
-Everything dastkit produces lives inside this folder — scan state, raw tool
+Everything dastkit produces lives inside `reports/` — scan state, raw tool
 output and reports alike. Nothing is written anywhere else on the host.
 
 ```
-workspace/scans/<scan-id>/     # live scan state
+reports/<target>/<UTC timestamp>/   # one run: recon and scan phases, one report set
 ├── meta.env                   # target, domain, hosts, scope, timestamps
 ├── tasks.tsv                  # the task queue and each task's outcome
 ├── paused                     # present only while the scan is paused
-└── raw/                       # every tool's untouched native output
-    └── _manifest.json         # what the aggregator reads to know which kit wrote this
-
-reports/<scan-id>/             # a copy of the above, plus the report set
+├── raw/                       # every tool's untouched native output
+│   └── _manifest.json         # what the aggregator reads to know which kit wrote this
 ├── report.html                # interactive — search, sort, filter, expand
 ├── report-printable.html      # the same findings as a paged white document
-├── summary.md                 # a Markdown table for a ticket or a PR comment
-├── findings.json              # correlated findings plus summary statistics
-├── summary.json               # the statistics alone
-└── dastkit.sarif              # correlated findings as SARIF
+├── report-full.html           # interactive, with each finding's evidence laid out in full
+├── report-triaged.html        # only after Claude triage: report-full.html + verdicts and a fix plan
+└── findings/
+    ├── summary.md             # a Markdown table for a ticket or a PR comment
+    ├── findings.json          # correlated findings plus summary statistics
+    ├── summary.json           # the statistics alone
+    ├── dastkit.sarif          # correlated findings as SARIF
+    └── claude-review.json, triage.json   # only when Claude took part
+
+reports/<target>/latest        # symlink to the newest run
 ```
 
-A scan id looks like `scan-www-example-com-20260909-101500` — prefix, sanitised
-target, timestamp — so scans of the same target never collide and sort
-chronologically. Recon runs use the `recon-` prefix. Both `workspace/` and
-`reports/` are in `.gitignore`; only code, configuration and wordlists are
-tracked.
+This is the same layout sastkit uses. When a scan starts with domain recon, the
+recon phase runs inside the same folder and the run gets a single report
+covering both. `dastkit recon` on its own makes a run of its own.
+
+A run is addressed by `<target>` (its newest run), `<target>/<timestamp>`, or
+the id printed in hints, `<target>-<timestamp>`; with nothing given, commands
+use the most recent run. `reports/` is in `.gitignore`; only code,
+configuration and wordlists are tracked.
 
 ### Two editions of the same report
 
@@ -290,7 +297,7 @@ the only artefact that outlives the engagement.
 
 ```bash
 chrome --headless --no-pdf-header-footer \
-  --print-to-pdf=scan.pdf reports/<scan-id>/report-printable.html
+  --print-to-pdf=scan.pdf reports/<target>/latest/report-printable.html
 ```
 
 ### What a finding carries
@@ -358,6 +365,41 @@ that no link the kit *chooses* points anywhere but the hosts above.
 
 ---
 
+## Report editions, filtering and Claude
+
+These work exactly as in sastkit (same engine, same look).
+
+**Editions.** `report.html` (everyday), `report-printable.html` (paginated, for
+print/PDF) and `report-full.html` (interactive, with each finding's request,
+response, reproduction command and matched strings laid out in numbered lines,
+matched response lines highlighted, searchable). The full edition quotes what the
+target returned, so cookies, `Authorization` and API-key headers are masked
+(`DK_REPORT_REDACT_SECRETS=0` / `--no-redact` to disable) — still treat it like a credential.
+`--no-full-report` skips it.
+
+**Filtering.** `scan --severity critical,high` / `report <id> --severity critical,high`
+(or `DK_REPORT_SEVERITIES`) reports only those severities; every edition states how
+many findings it left out, and `--fail-on` still sees all of them. In the HTML:
+severity chips (including Info), category, tool, "2+ scanners only", free-text
+search, expand/collapse all, reset, and click an Agreement row to list its findings.
+
+**Claude (optional, off by default)** — two separate roles, each sends data to the model provider:
+
+| Role | Flag / command | Reads | Result |
+|---|---|---|---|
+| Review tool | `--claude-review`, `dastkit review <id>` | the scan's raw tool output, read-only (Read/Grep/Glob, no network, no probes) | extra findings from a tool named `claude` — the general review plus named checks (`pii-in-responses`, `secrets-in-responses`, `info-disclosure`, `takeover`, `mail-auth`, `tls`, `authz`) and your own `DK_CLAUDE_CUSTOM_CHECKS` |
+| Triage | `--triage`, `dastkit triage <id>` | `report-full.html` only, no tools | per-finding verdict (confirmed / needs review / false positive / not a security issue), basis, exposure, exploitability, effort, fix steps, and a ranked fix plan in waves → `report-triaged.html` |
+
+Claude only annotates: it never adds, removes, hides or re-counts a finding, never
+changes the tools' severity, and never affects the `--fail-on` gate. Responses
+from the target are untrusted text; the prompts say so, the model has no network
+or write access, and answers must satisfy a JSON schema. Credentials come from the
+environment (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, Bedrock or Vertex
+variables) — never from config. All settings are in `config/dastkit.conf`
+(`DK_CLAUDE_*`, `DK_TRIAGE_*`).
+
+---
+
 ## The container model
 
 ```
@@ -404,7 +446,7 @@ so a flag dropped from `docker_run` fails a test rather than going unnoticed.
 The aggregator is the one container that runs `--network none`: it reads files
 and needs nothing else, and the results directory is its only mount.
 
-Containers are named `dk-<scan-id>-<tool>-<host>`, which is what lets
+Containers are named `dk-<run>-<tool>-<host>`, which is what lets
 `bin/dastkit.sh clean` find exactly its own leftovers and nothing else on your
 Docker host.
 

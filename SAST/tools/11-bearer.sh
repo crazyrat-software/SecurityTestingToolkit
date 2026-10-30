@@ -15,7 +15,9 @@ tool_desc="Dataflow SAST plus sensitive-data (PII/PHI) leak detection"
 
 tool_run() {
   local cache; cache="$(sk_cache_volume bearer)"
-  SK_ENV_ARGS="BEARER_DISABLE_VERSION_CHECK=true"
+  # /src is owned by another user and Bearer shells out to git, which refuses it
+  # ("dubious ownership"); trust it through git's env-based config.
+  SK_ENV_ARGS="BEARER_DISABLE_VERSION_CHECK=true GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/src"
   export SK_ENV_ARGS
   # The image runs as an unprivileged `runuser` that cannot write to /out.
   SK_RUN_USER=0

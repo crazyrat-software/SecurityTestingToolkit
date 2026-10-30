@@ -27,8 +27,16 @@ scan: ## Scan TARGET=<ip|domain> (interactive)
 	./bin/dastkit.sh scan $(TARGET)
 
 .PHONY: report
-report: ## Re-render SCAN=<scan-id> (the latest scan by default)
+report: ## Re-render SCAN=<target> (the latest scan by default)
 	./bin/dastkit.sh report $(SCAN)
+
+.PHONY: triage
+triage: ## Claude triage of SCAN=<target> (reads report-full.html only)
+	./bin/dastkit.sh triage $(SCAN)
+
+.PHONY: review
+review: ## Claude review of SCAN=<target>'s captured tool output
+	./bin/dastkit.sh review $(SCAN)
 
 .PHONY: selftest
 selftest: ## Scan the bundled weak target and assert every web tool contributes
@@ -50,10 +58,10 @@ clean: ## Remove leftover dastkit containers
 OPEN ?= $(shell command -v open 2>/dev/null || command -v xdg-open 2>/dev/null)
 
 .PHONY: open
-open: ## Open the report for SCAN=<scan-id>
-	@test -n "$(SCAN)" || { echo "usage: make open SCAN=<scan-id>  (see: ./bin/dastkit.sh list)"; exit 1; }
-	@test -n "$(OPEN)" || { echo "no open/xdg-open found; the report is at reports/$(SCAN)/report.html"; exit 1; }
-	$(OPEN) "reports/$(SCAN)/report.html"
+open: ## Open the report for SCAN=<target>
+	@test -n "$(SCAN)" || { echo "usage: make open SCAN=<target>  (see: ./bin/dastkit.sh list)"; exit 1; }
+	@test -n "$(OPEN)" || { echo "no open/xdg-open found; the report is at reports/$(SCAN)/latest/report.html"; exit 1; }
+	$(OPEN) "reports/$(SCAN)/latest/report.html"
 
 .PHONY: test
 test: ## Run every test that does not need docker (seconds)
@@ -66,7 +74,7 @@ check: lint test ## Lint and test — what CI runs on every push
 lint: ## Syntax-check every source file in the toolkit
 	@for f in bin/dastkit.sh tools/*.sh tests/run.sh tests/shell/*.sh; do \
 	   bash -n "$$f" || exit 1; done
-	@python3 -m py_compile report/aggregate.py
+	@python3 -m py_compile report/aggregate.py triage/triage.py
 	@command -v shellcheck >/dev/null && \
 	 shellcheck -S warning bin/dastkit.sh tools/*.sh tests/run.sh tests/shell/*.sh || \
 	 echo "  (shellcheck not installed — skipped)"

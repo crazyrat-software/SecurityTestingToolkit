@@ -76,3 +76,14 @@ def test_a_static_finding_still_carries_the_dynamic_fields_empty(ag):
     for key in ("host", "url", "evidence", "request", "response", "repro",
                 "remediation", "cvss_vector", "cvss_score", "refs"):
         assert key in f
+
+
+def test_dastkits_copy_is_byte_for_byte_sastkits():
+    """One engine, two kits. A fix made to one copy and not the other is how the
+    editions come to read differently for the same finding."""
+    from pathlib import Path
+    here = Path(__file__).resolve().parent.parent
+    other = here.parent / "SAST" / "aggregator" / "aggregate.py"
+    if not other.is_file():
+        pytest.skip("sastkit is not checked out beside dastkit")
+    assert (here / "report" / "aggregate.py").read_bytes() == other.read_bytes()

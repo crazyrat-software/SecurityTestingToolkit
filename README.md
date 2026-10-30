@@ -37,7 +37,8 @@ Scans a live target with 15 open-source tools across three scope groups: **web**
 - **Long scans are resumable:** `pause`, `resume`, `status` and `list`; `Ctrl+C` leaves the scan resumable.
 - **WAF-aware:** wafw00f runs first, and `--throttle` slows every rate knob so a scan can get past a WAF.
 - **Built to test, not exploit:** no mail is ever sent, enumeration uses control accounts, and the plan is shown up front.
-- **Reports:** interactive and printable HTML, Markdown, JSON and SARIF, with the raw output of every tool kept as an evidence trail.
+- **Reports:** interactive, printable and full (evidence-laid-out) HTML, Markdown, JSON and SARIF, with `--severity` filtering and the raw output of every tool kept as an evidence trail.
+- **Optional Claude integration (off by default):** a *review* role over the captured tool output and a *triage* role over `report-full.html` that adds verdicts and a ranked fix plan, as in sastkit. It cannot add, remove or re-count findings.
 - **Limitations:** unauthenticated scanning only; sequential execution, so large scans take hours.
 
 > DAST sends real traffic. Get **written authorisation** before scanning any target.

@@ -29,17 +29,18 @@ def run(ag, results_dir, monkeypatch):
 def test_every_documented_output_file_is_written(run):
     rc, out = run()
     assert rc == 0
-    for name in ("findings.json", "summary.json", "dastkit.sarif", "summary.md",
-                 "report.html", "report-printable.html"):
+    for name in ("findings/findings.json", "findings/summary.json", "findings/dastkit.sarif",
+                 "findings/summary.md", "report.html", "report-printable.html",
+                 "report-full.html"):
         assert (out / name).is_file(), f"{name} was not written"
         assert (out / name).stat().st_size > 0
 
 
 def test_the_sarif_is_named_for_this_kit_and_not_the_other(run):
     _rc, out = run()
-    assert (out / "dastkit.sarif").is_file()
-    assert not (out / "sastkit.sarif").exists()
-    doc = read(out / "dastkit.sarif")
+    assert (out / "findings" / "dastkit.sarif").is_file()
+    assert not (out / "findings" / "sastkit.sarif").exists()
+    doc = read(out / "findings" / "dastkit.sarif")
     assert doc["runs"][0]["tool"]["driver"]["name"] == "dastkit"
     assert doc["version"] == "2.1.0"
 
@@ -47,7 +48,7 @@ def test_the_sarif_is_named_for_this_kit_and_not_the_other(run):
 def test_a_dynamic_scan_writes_no_merged_sarif(run):
     """merged.sarif is every tool's own SARIF, and no DAST tool emits any."""
     _rc, out = run()
-    assert not (out / "merged.sarif").exists()
+    assert not (out / "findings" / "merged.sarif").exists()
 
 
 def test_a_missing_raw_directory_is_an_error_not_a_crash(ag, tmp_path, monkeypatch):
@@ -62,8 +63,8 @@ def test_the_kit_comes_from_the_manifest(ag, tmp_path, monkeypatch):
     raw.mkdir()
     monkeypatch.setattr("sys.argv", ["aggregate.py", "--results", str(tmp_path)])
     assert ag.main() == 0
-    assert read(tmp_path / "summary.json")["kit"] == "sastkit"
-    assert (tmp_path / "sastkit.sarif").is_file()
+    assert read(tmp_path / "findings" / "summary.json")["kit"] == "sastkit"
+    assert (tmp_path / "findings" / "sastkit.sarif").is_file()
 
 
 def test_an_unknown_kit_is_a_warning_not_a_crash(ag, tmp_path, monkeypatch):
@@ -72,7 +73,7 @@ def test_an_unknown_kit_is_a_warning_not_a_crash(ag, tmp_path, monkeypatch):
     (raw / "_manifest.json").write_text('{"kit": "nosuchkit"}')
     monkeypatch.setattr("sys.argv", ["aggregate.py", "--results", str(tmp_path)])
     assert ag.main() == 0
-    assert read(tmp_path / "summary.json")["kit"] == "sastkit"
+    assert read(tmp_path / "findings" / "summary.json")["kit"] == "sastkit"
 
 
 # ---------------------------------------------------------------------------
@@ -81,7 +82,7 @@ def test_an_unknown_kit_is_a_warning_not_a_crash(ag, tmp_path, monkeypatch):
 
 def test_the_summary_describes_the_target_not_a_repository(run):
     _rc, out = run()
-    summary = read(out / "summary.json")
+    summary = read(out / "findings" / "summary.json")
     assert summary["kit"] == "dastkit"
     assert summary["subject"] == "www.example.com"
     assert summary["subject_label"] == "Target"
@@ -93,7 +94,7 @@ def test_the_summary_describes_the_target_not_a_repository(run):
 
 def test_the_counts_add_up(run):
     _rc, out = run()
-    doc = read(out / "findings.json")
+    doc = read(out / "findings" / "findings.json")
     summary, findings = doc["summary"], doc["findings"]
     assert summary["total"] == len(findings)
     assert sum(summary["by_severity"].values()) == len(findings)
@@ -107,7 +108,7 @@ def test_tool_health_is_rolled_up_from_the_task_list(run):
     """A tool runs once per host, so it has several outcomes rather than one.
     The rollup is pessimistic on purpose: any failure means incomplete cover."""
     _rc, out = run()
-    status = {t["tool"]: t for t in read(out / "summary.json")["tool_status"]}
+    status = {t["tool"]: t for t in read(out / "findings" / "summary.json")["tool_status"]}
     # probe succeeded and nmap-mail failed; both report as nmap.
     assert status["nmap"]["status"] == "failed"
     assert status["nmap"]["tasks"] == 3
@@ -126,7 +127,7 @@ def test_a_tool_that_did_not_finish_is_named_in_both_editions(run):
 
 def test_agreement_is_reported_by_host(run):
     _rc, out = run()
-    summary = read(out / "summary.json")
+    summary = read(out / "findings" / "summary.json")
     agreement = {a["where"]: a for a in summary["agreement"]}
     assert agreement, "nothing was compared"
     corroborated = [a for a in summary["agreement"] if a["corroborated"]]
@@ -142,7 +143,7 @@ def test_two_tools_finding_one_sql_injection_become_one_finding(run):
     """ZAP calls it CWE-89 at /search and Nuclei calls it CWE-89 at /search?id=1.
     The query string has to be dropped and the CWE compared for them to meet."""
     _rc, out = run()
-    findings = read(out / "findings.json")["findings"]
+    findings = read(out / "findings" / "findings.json")["findings"]
     hits = [f for f in findings if "sql injection" in f["title"].lower()]
     assert len(hits) == 1, "the injection did not collapse to one finding"
     assert sorted(hits[0]["tools"]) == ["nuclei", "zap"]
@@ -227,10 +228,10 @@ def test_no_score_is_invented_for_an_incomplete_vector(ag, vector):
 
 def test_the_score_reaches_the_report(run):
     _rc, out = run()
-    findings = read(out / "findings.json")["findings"]
+    findings = read(out / "findings" / "findings.json")["findings"]
     scored = [f for f in findings if f["cvss_score"] is not None]
     assert scored, "the CVSS vector in the fixture produced no score"
-    assert read(out / "summary.json")["cvss_max"] == 9.8
+    assert read(out / "findings" / "summary.json")["cvss_max"] == 9.8
     assert "CVSS" in (out / "report.html").read_text()
 
 
@@ -251,7 +252,7 @@ def test_the_interactive_edition_carries_its_data_as_valid_json(run):
     match = re.search(r"const DATA = (\[.*?\]);\n", page, re.S)
     assert match, "the report has no data"
     rows = json.loads(match.group(1).replace("<\\/", "</"))
-    assert len(rows) == read(out / "summary.json")["total"]
+    assert len(rows) == read(out / "findings" / "summary.json")["total"]
 
 
 def test_the_editions_link_to_each_other(run):
@@ -309,7 +310,7 @@ def test_the_type_filter_offers_only_the_categories_present(run):
 def test_every_link_the_kit_chooses_is_on_the_trusted_host_list(ag, run):
     import urllib.parse
     _rc, out = run()
-    for finding in read(out / "findings.json")["findings"]:
+    for finding in read(out / "findings" / "findings.json")["findings"]:
         for ref in finding["references"]:
             if ref["kind"] == "tool":
                 continue
@@ -319,7 +320,7 @@ def test_every_link_the_kit_chooses_is_on_the_trusted_host_list(ag, run):
 
 def test_mail_findings_link_to_the_rfc_that_defines_them(run):
     _rc, out = run()
-    findings = read(out / "findings.json")["findings"]
+    findings = read(out / "findings" / "findings.json")["findings"]
     dmarc = next(f for f in findings if "DMARC policy is p=none" in f["title"])
     urls = [r["url"] for r in dmarc["references"]]
     assert any("rfc7489" in u for u in urls)
@@ -327,7 +328,7 @@ def test_mail_findings_link_to_the_rfc_that_defines_them(run):
 
 def test_a_scanner_supplied_link_is_passed_through_and_labelled(run):
     _rc, out = run()
-    findings = read(out / "findings.json")["findings"]
+    findings = read(out / "findings" / "findings.json")["findings"]
     refs = [r for f in findings for r in f["references"] if r["kind"] == "tool"]
     assert refs, "the tools' own references were dropped"
     assert all(r["label"].startswith(("Reference (", "Rule documentation (")) for r in refs)
@@ -348,15 +349,15 @@ def test_the_gate_is_off_by_default(run):
 
 def test_min_confidence_drops_lone_low_scoring_findings(run):
     _rc, out = run()
-    before = read(out / "summary.json")["total"]
+    before = read(out / "findings" / "summary.json")["total"]
     _rc, out = run("--min-confidence", "60")
-    after = read(out / "summary.json")["total"]
+    after = read(out / "findings" / "summary.json")["total"]
     assert after < before
 
 
 def test_min_confidence_never_drops_a_corroborated_finding(run):
     _rc, out = run("--min-confidence", "100")
-    findings = read(out / "findings.json")["findings"]
+    findings = read(out / "findings" / "findings.json")["findings"]
     assert any(f["corroboration"] >= 2 for f in findings)
 
 

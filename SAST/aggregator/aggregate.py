@@ -2647,6 +2647,16 @@ def tool_status_from_tasks(tasks):
     return rows
 
 
+def is_dynamic(summary):
+    return summary.get("kit") == "dastkit"
+
+
+def review_read(summary):
+    """What the Claude review tool read, in words."""
+    return ("the captured tool output (read-only; no network, no probes)"
+            if is_dynamic(summary) else "the repository")
+
+
 def claude_cell(r):
     """One short phrase for the Claude column: its verdict, or that it found this itself."""
     t = r.get("triage")
@@ -2702,7 +2712,7 @@ def write_markdown(path, summary, results):
             if tri["not_judged_over_cap"]:
                 a(f"- {tri['not_judged_over_cap']} findings were over the cap and were not triaged.")
         if tri["has_review"]:
-            a(f"- **Review tool** — read the repository and raised {tri['extra_findings']} "
+            a(f"- **Review tool** — read {review_read(summary)} and raised {tri['extra_findings']} "
               f"findings, **{tri['found_only_by_claude']} that no scanner reported** and "
               f"{tri['found_with_scanners']} at places a scanner also flagged.")
         for e in tri["errors"]:
@@ -3097,7 +3107,7 @@ function priorityCell(r){
     (t.quick_win?' <span class="quick" title="Severe, but under two hours to fix">quick win</span>':'');
 }
 function claudeCell(r){
-  if(isClaude(r)) return '<span class="verdict claude" title="Raised by Claude in its own review of the code">found'+
+  if(isClaude(r)) return '<span class="verdict claude" title="Raised by Claude in its own review">found'+
       (r.overlaps&&r.overlaps.length?' · scanner also flagged':' · new')+'</span>';
   if(!r.triage) return '<span class="mute">—</span>';
   const t=r.triage, why=String(t.reasoning||'').slice(0,240);
@@ -3190,11 +3200,13 @@ function detail(r){
   // that was sent, the answer that came back, and the command that repeats it.
   const blk=(t,body,pre)=>'<div class="ev"><div class="h">'+t+'</div>'+
       (pre?'<pre>'+body+'</pre>':'<p>'+body+'</p>')+'</div>';
-  if(CODE[r.id]) h+=CODE[r.id];
-  if(r.evidence && r.evidence.length) h+=blk('Evidence', r.evidence.map(esc).join('\\n'), 1);
-  if(r.request)  h+=blk('Request', esc(r.request), 1);
-  if(r.response) h+=blk('Response', esc(r.response), 1);
-  if(r.repro)    h+=blk('Reproduce', esc(r.repro), 1);
+  // The full edition lays the same evidence out in CODE[id]; do not show it twice.
+  const laidOut=!!CODE[r.id];
+  if(laidOut) h+=CODE[r.id];
+  if(!laidOut && r.evidence && r.evidence.length) h+=blk('Evidence', r.evidence.map(esc).join('\\n'), 1);
+  if(!laidOut && r.request)  h+=blk('Request', esc(r.request), 1);
+  if(!laidOut && r.response) h+=blk('Response', esc(r.response), 1);
+  if(!laidOut && r.repro)    h+=blk('Reproduce', esc(r.repro), 1);
   if(r.remediation) h+=blk('Recommendation', esc(r.remediation), 0);
   h+=claudePanel(r);
   if(r.references && r.references.length){
@@ -3320,7 +3332,7 @@ def claude_panel_html(summary, results):
         roles.append(f'As <b>triage</b> it read this report and annotated {tri["judged"]} scanner '
                      'findings with context, a verdict and a priority; nothing was removed or hidden')
     if tri["has_review"]:
-        roles.append(f'As a <b>review tool</b> it read the repository and raised {tri["extra_findings"]} '
+        roles.append(f'As a <b>review tool</b> it read {review_read(summary)} and raised {tri["extra_findings"]} '
                      f'findings ({tri["found_only_by_claude"]} that no scanner reported)')
     return (
         '<div class="claudebox"><h2>Claude</h2>'
@@ -3407,7 +3419,17 @@ def write_html(path, summary, results, snippets=None, fixplan="", triaged=False)
     if notice:
         warnbox += f'<div class="warnbox">{html.escape(notice)}</div>'
 
-    if full:
+    dyn = is_dynamic(summary)
+    if full and dyn:
+        edition_note = ("Full edition — interactive, with each finding's captured evidence laid "
+                        "out in full: the request, the response, the reproduction command and "
+                        "what the tools matched. Search covers the evidence too. "
+                        "Nothing is saved: the view resets on reload. It quotes what the target "
+                        "returned, which can include session tokens and personal data, so handle "
+                        'it like a credential. For the lighter edition see '
+                        '<a href="report.html">report.html</a>; for printing or PDF, '
+                        '<a href="report-printable.html">report-printable.html</a>.')
+    elif full:
         edition_note = ("Full edition — interactive, with the code each finding is about, "
                         "taken from the scanned repository. Search covers the code too. "
                         "Nothing is saved: the view resets on reload. It quotes source "
@@ -3425,8 +3447,10 @@ def write_html(path, summary, results, snippets=None, fixplan="", triaged=False)
                         "finding: a verdict, the reasoning, where it sits in the fix plan and how to "
                         "fix it. It opens in fix order; use the Claude and Priority filters to "
                         "narrow it. Every finding the tools reported is here: Claude only "
-                        "annotates, it removes nothing. It quotes source code, so handle it like "
-                        'the source. Before triage: <a href="report-full.html">report-full.html</a>.')
+                        "annotates, it removes nothing. It quotes "
+                        + ("what the target returned, so handle it like a credential. "
+                           if dyn else "source code, so handle it like the source. ")
+                        + 'Before triage: <a href="report-full.html">report-full.html</a>.')
 
     def _script_safe(text):
     # Findings quote whatever was actually read: source code for a static
@@ -3741,10 +3765,11 @@ def _p_finding(ref_no, r, code_html=""):
         return f'<div class="ev"><h5>{_p_esc(heading)}</h5>{inner}</div>'
 
     evidence = code_html
-    evidence += block("Evidence", "\n".join(r.get("evidence") or []))
-    evidence += block("Request", r.get("request", ""))
-    evidence += block("Response", r.get("response", ""))
-    evidence += block("Reproduce", r.get("repro", ""))
+    if not code_html:     # the full edition has laid the same evidence out above
+        evidence += block("Evidence", "\n".join(r.get("evidence") or []))
+        evidence += block("Request", r.get("request", ""))
+        evidence += block("Response", r.get("response", ""))
+        evidence += block("Reproduce", r.get("repro", ""))
     evidence += block("Recommendation", r.get("remediation", ""), preformatted=False)
     evidence += _p_claude(r)
 
@@ -3780,7 +3805,7 @@ def _p_claude_summary(summary):
         if tri["not_judged_over_cap"]:
             out += f"<p>{tri['not_judged_over_cap']} findings were over the cap and were not triaged.</p>"
     if tri["has_review"]:
-        out += ("<p>As a <b>review tool</b>, Claude read the repository and raised "
+        out += (f"<p>As a <b>review tool</b>, Claude read {review_read(summary)} and raised "
                 f"{tri['extra_findings']} findings of its own: <b>{tri['found_only_by_claude']}</b> "
                 f"at places no scanner reported and {tri['found_with_scanners']} where a scanner "
                 "also flagged the place.</p>")
@@ -3970,7 +3995,14 @@ def write_printable_html(path, summary, results, snippets=None, fixplan=""):
         "</section>"
     )
 
-    if full:
+    if full and dynamic:
+        note = ("Full edition — the printable report with each finding's captured evidence "
+                "(request, response, reproduction) laid out in full. No filters, no scripts. "
+                "It quotes what the target returned, which can include session tokens and "
+                "personal data, so handle it like a credential. The searchable edition is "
+                '<a href="report.html">report.html</a>; the lighter printable one is '
+                '<a href="report-printable.html">report-printable.html</a>.')
+    elif full:
         note = ("Full edition — the printable report with the code each finding is "
                 "about, taken from the scanned repository. No filters, no scripts. "
                 "It quotes source code, so handle it like the source. The searchable "
@@ -4195,18 +4227,87 @@ def render_snippet(snip):
     out = []
     for number, text, hit in snip["lines"]:
         label = str(number) if number else ""
-        out.append(f'<span class="cl{" hit" if hit else ""}"><i>{label}</i>'
+        cls = " gap" if hit == "gap" else (" hit" if hit else "")
+        out.append(f'<span class="cl{cls}"><i>{label}</i>'
                    f'{html.escape(text)}</span>')
     first = snip["lines"][0][0] if snip["lines"] else 0
     last = snip["lines"][-1][0] if snip["lines"] else 0
     span = f":{first}-{last}" if first and last and first != last else (f":{first}" if first else "")
     note = f'<p class="codenote">{html.escape(snip["note"])}</p>' if snip.get("note") else ""
-    return (f'<div class="ev"><h5>Code — {html.escape(snip["path"])}{span}</h5>'
+    heading = snip.get("title") or f'Code — {snip["path"]}{span}'
+    return (f'<div class="ev"><h5>{html.escape(heading)}</h5>'
             f'<pre class="code">{"".join(out)}</pre>{note}</div>')
 
 
-def build_snippets(results, tree, context, max_lines, redact, secret_lines=frozenset()):
-    """finding id -> markup, for every finding that has code to show."""
+# A captured HTTP exchange carries credentials as readily as source does: session
+# cookies, bearer tokens, API keys. They are masked in the full edition unless the
+# operator asks otherwise, by header name wherever the header appears (a response, a
+# request, a `curl -H` in a reproduction command).
+_SENSITIVE_HEADER = re.compile(
+    r"""(?P<pre>\b(?:set-cookie|cookie|authorization|proxy-authorization|x-api-key|"""
+    r"""x-auth-token|x-csrf-token|x-xsrf-token)\s*:\s*)(?P<v>[^\r\n'"]+)""", re.I)
+
+
+def redact_evidence_line(line):
+    def mask(m):
+        v = m.group("v").strip()
+        return m.group("pre") + (v[:4] + "…" if len(v) > 12 else "") + "[REDACTED]"
+    return _SENSITIVE_HEADER.sub(mask, line)
+
+
+def build_evidence_snippet(r, max_lines, redact):
+    """A dynamic finding's captured evidence as one block, or None when it has none.
+
+    Same shape as a code snippet, so one renderer and one searcher serve both: the
+    request, the response, the reproduction command and the strings the tools
+    matched, each section numbered from 1, with the response lines that contain a
+    matched string highlighted.
+    """
+    evidence = [e for e in (r.get("evidence") or []) if str(e).strip()]
+    sections = [("Request", r.get("request") or ""), ("Response", r.get("response") or ""),
+                ("Reproduce", r.get("repro") or "")]
+    if not evidence and not any(text.strip() for _n, text in sections):
+        return None
+    needles = [e.strip().lower() for e in evidence if len(e.strip()) >= 4]
+    secret = r.get("category") == "secrets" or "CWE-798" in (r.get("cwe") or [])
+    rows, notes, masked, clipped = [], [], False, False
+
+    def add_section(name, lines, hit_test=None):
+        nonlocal masked, clipped
+        if not lines:
+            return
+        rows.append((0, name, "gap"))
+        if len(lines) > max_lines:
+            lines, clipped = lines[:max_lines], True
+        for n, text in enumerate(lines, 1):
+            text = text[:600]
+            if redact:
+                out = redact_evidence_line(text)
+                if secret:
+                    out = redact_line(out)
+                masked = masked or out != text
+                text = out
+            rows.append((n, text, bool(hit_test and hit_test(text))))
+
+    for name, text in sections:
+        hit = (lambda t: any(nd in t.lower() for nd in needles)) if name == "Response" else None
+        add_section(name, text.splitlines(), hit)
+    add_section("Matched by the tools", [str(e) for e in evidence])
+    if clipped:
+        notes.append(f"long sections cut to their first {max_lines} lines")
+    if masked:
+        notes.append("credential-bearing headers and values masked")
+    where = r.get("url") or r.get("host") or r.get("file") or ""
+    return {"path": where, "first": 1, "lines": rows, "note": "; ".join(notes),
+            "from_source": False, "title": f"Evidence — {where}" if where else "Evidence"}
+
+
+def build_snippets(results, tree, context, max_lines, redact, secret_lines=frozenset(),
+                   dynamic=False):
+    """finding id -> markup, for every finding that has code (or evidence) to show."""
+    if dynamic:
+        return {r["id"]: render_snippet(build_evidence_snippet(r, max_lines, redact))
+                for r in results}
     return {r["id"]: render_snippet(build_snippet(r, tree, context, max_lines, redact,
                                                   secret_lines))
             for r in results}
@@ -4247,7 +4348,14 @@ BASIS_LABEL = {"traced_to_sink": "traced to a sink", "live_secret": "live-lookin
                "shipped_dependency": "dependency ships", "test_or_example": "test or example code",
                "placeholder": "placeholder value", "unreachable": "unreachable",
                "sanitized": "sanitised / mitigated", "not_security": "no security consequence",
-               "insufficient_context": "not enough context"}
+               "insufficient_context": "not enough context",
+               # dynamic scans
+               "exploit_evidenced": "behaviour shown in the evidence",
+               "config_observed": "misconfiguration observed",
+               "exposed_data": "sensitive data exposed",
+               "version_inference": "inferred from a version banner only",
+               "benign_by_design": "public or benign by design",
+               "tool_artifact": "WAF, CDN or catch-all artefact"}
 OVERLAP_LINES = 3   # a Claude finding this close to a scanner's, in the same file, is the same place
 
 WAVES = {0: ("Wave 0 — fix now", "critical and reachable from outside, or trivially exploitable"),
@@ -4273,17 +4381,23 @@ def _ai_finding(f):
     """A finding Claude raised itself, in the shape every renderer expects."""
     sev = f.get("severity") if f.get("severity") in SEVERITIES else "medium"
     cwe = [f["cwe"]] if f.get("cwe") else []
+    # A dynamic finding names a host and a URL rather than a file and a line.
+    url = f.get("url", "")
+    host = f.get("host") or (_host_of(url) if url else "")
+    dynamic = bool(host or url)
     return {
-        "id": f["id"], "category": f.get("category", "sast"),
+        "id": f["id"], "category": f.get("category", "web" if dynamic else "sast"),
         "title": f["title"],
         "description": f.get("reasoning", ""), "severity": sev,
         "confidence": 70, "corroboration": 1, "tools": [CLAUDE],
-        "file": f.get("file", ""), "start_line": int(f.get("line") or 0),
+        "file": f.get("file") or url or host, "start_line": int(f.get("line") or 0),
         "end_line": int(f.get("line") or 0), "cwe": cwe, "cve": [], "ghsa": [],
         "package": None, "fix": "", "help_uri": "",
         "snippet": f.get("evidence", ""), "severity_disagreement": [],
         "rules": [f"{CLAUDE}:{f.get('check', 'review')}"],
-        "host": "", "url": "", "evidence": [], "request": "", "response": "",
+        "host": host, "url": url,
+        "evidence": [f["evidence"]] if dynamic and f.get("evidence") else [],
+        "request": "", "response": "",
         "repro": "", "remediation": " ".join(f.get("fix_steps", [])),
         "cvss_vector": "", "cvss_score": None, "refs": [], "references": [],
     }
@@ -4293,6 +4407,11 @@ def _overlaps(ai, scanner_results):
     """Ids of scanner findings at the place Claude's finding is about."""
     if not ai["file"]:
         return []
+    if ai.get("host"):
+        # Dynamic: the same system, and the same URL when both name one.
+        return [r["id"] for r in scanner_results
+                if CLAUDE not in r["tools"] and r.get("host") == ai["host"]
+                and (not ai.get("url") or not r.get("url") or r["url"] == ai["url"])]
     return [r["id"] for r in scanner_results
             if r["file"] == ai["file"] and CLAUDE not in r["tools"]
             and (not ai["start_line"] or not r["start_line"]
@@ -4464,9 +4583,10 @@ def main():
                     help="the scanned repository, mounted read-only; enables the "
                          "code in report-full.html")
     ap.add_argument("--context-lines", type=int, default=4,
-                    help="lines of code shown either side of a finding")
+                    help="lines of code shown either side of a finding (static scans)")
     ap.add_argument("--max-snippet-lines", type=int, default=40,
-                    help="longest stretch of code shown for one finding")
+                    help="longest stretch of code, or of one evidence section on a "
+                         "dynamic scan, shown for one finding")
     ap.add_argument("--no-full-report", action="store_true",
                     help="do not write report-full.html")
     ap.add_argument("--claude-review", default="",
@@ -4477,7 +4597,8 @@ def main():
                          "the scanners' findings and adds the fix plan. Never adds, "
                          "removes or hides a finding")
     ap.add_argument("--no-redact", action="store_true",
-                    help="show credentials in the code of secrets findings")
+                    help="show credentials in the code of secrets findings, and "
+                         "cookies/tokens in the evidence of a dynamic scan")
     args = ap.parse_args()
     try:
         reported = parse_severities(args.severities)
@@ -4638,20 +4759,21 @@ def main():
                          summary, results)
 
     if not args.no_full_report:
-        tree = SourceTree(args.source)
-        if args.source and not tree.available():
+        tree = SourceTree("" if kit == "dastkit" else args.source)
+        if kit != "dastkit" and args.source and not tree.available():
             warn(f"no source tree at {args.source}; report-full.html will show only "
                  "the snippets the tools captured")
         snippets = build_snippets(results, tree, max(0, args.context_lines),
                                   max(1, args.max_snippet_lines), not args.no_redact,
-                                  secret_lines)
+                                  secret_lines, dynamic=(kit == "dastkit"))
         write_html(os.path.join(args.results, "report-full.html"),
                    summary, results, snippets=snippets)
         if triaged is not None:
             write_html(os.path.join(args.results, "report-triaged.html"),
                        t_summary, triaged, snippets=snippets, fixplan=fixplan, triaged=True)
     elif triaged is not None:
-        warn("triage given with --no-full-report: report-triaged.html needs the code, not written")
+        warn("triage given with --no-full-report: report-triaged.html needs the full report's "
+             "code or evidence, not written")
 
     print(f"  {summary['total']} findings · grade {summary['grade']} · "
           f"{summary['corroborated']} corroborated", file=sys.stderr)

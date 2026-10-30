@@ -14,6 +14,9 @@
 # Every tool is one file in tools/, declaring its metadata and a tool_run
 # function; nothing in this script knows any tool by name. The report is built
 # by report/aggregate.py, which is byte-for-byte the same file sastkit uses.
+# Optionally Claude takes part, in two separate roles (see triage/triage.py): a
+# review of the captured tool output before aggregation, and a triage of the
+# finished report-full.html afterwards. Both are off by default.
 #
 # See: ./bin/dastkit.sh help
 # =============================================================================
@@ -40,7 +43,6 @@ unset dk_self dk_link
 CFG="$DK_ROOT/config"
 TPL_DIR="$DK_ROOT/templates"
 REPORTS_DIR="$DK_ROOT/reports"
-WS_DIR="$DK_ROOT/workspace"
 LOGS_DIR="$DK_ROOT/logs"
 
 # ---------------------------------------------------------------- colors ----
@@ -66,7 +68,8 @@ banner() { printf '\n%s== %s ==%s\n' "$C_B" "$*" "$C_N"; }
 # therefore captured once, before any config file is read, and reapplied
 # afterwards; flags are applied later still, by the command that parsed them.
 DK_ENV_KEYS="DK_MEMORY DK_CPUS DK_PIDS DK_PLATFORM DK_NETWORK DK_DEBUG
-             DK_FAIL_ON DK_MIN_CONFIDENCE"
+             DK_FAIL_ON DK_MIN_CONFIDENCE DK_REPORT_SEVERITIES DK_REPORT_FULL
+             DK_CLAUDE_REVIEW DK_TRIAGE DK_CLAUDE_BACKEND DK_CLAUDE_MODEL"
 
 capture_env_overrides() {
   local k v
@@ -106,6 +109,7 @@ load_config() {
   : "${IMAGE_WEBSCAN:=dastkit/webscan:local}"
   : "${IMAGE_DNSX:=projectdiscovery/dnsx:latest}"
   : "${IMAGE_REPORT:=dastkit/report:local}"
+  : "${IMAGE_TRIAGE:=dastkit/triage:local}"
   : "${WEB_PORTS:=80,443,8080,8443,8888,3000}"
   : "${EMAIL_PORTS:=25,465,110,143,146,993,995}"
   : "${MAX_WEB_TARGETS:=4}"
@@ -125,6 +129,32 @@ load_config() {
   # Report gating, passed straight through to the shared aggregator.
   : "${DK_FAIL_ON:=none}"
   : "${DK_MIN_CONFIDENCE:=0}"
+  # Which severities the report shows, and what the full edition carries.
+  : "${DK_REPORT_SEVERITIES:=all}"
+  : "${DK_REPORT_FULL:=1}"
+  : "${DK_REPORT_MAX_EVIDENCE_LINES:=60}"
+  : "${DK_REPORT_REDACT_SECRETS:=1}"
+  # Claude, in two optional roles. See config/dastkit.conf.
+  : "${DK_CLAUDE_REVIEW:=0}"
+  : "${DK_CLAUDE_REVIEW_GENERAL:=1}"
+  : "${DK_CLAUDE_CHECKS:=}"
+  : "${DK_CLAUDE_CUSTOM_CHECKS:=}"
+  : "${DK_CLAUDE_CHECK_SEVERITY:=}"
+  : "${DK_CLAUDE_REVIEW_TIMEOUT:=3600}"
+  : "${DK_CLAUDE_REVIEW_REQUIRED:=0}"
+  : "${DK_CLAUDE_BACKEND:=subscription}"
+  : "${DK_CLAUDE_MODEL:=}"
+  : "${DK_CLAUDE_CALL_TIMEOUT:=900}"
+  : "${DK_CLAUDE_EXPOSURE:=unknown}"
+  : "${DK_CLAUDE_APP_CONTEXT:=}"
+  : "${DK_CLAUDE_VERSION:=latest}"
+  : "${DK_CLAUDE_NETWORK:=bridge}"
+  : "${DK_TRIAGE:=0}"
+  : "${DK_TRIAGE_SEVERITIES:=critical high}"
+  : "${DK_TRIAGE_MAX_FINDINGS:=40}"
+  : "${DK_TRIAGE_BATCH_SIZE:=5}"
+  : "${DK_TRIAGE_TIMEOUT:=3600}"
+  : "${DK_TRIAGE_REQUIRED:=0}"
   : "${TMO_PROBE:=180}"
   : "${TMO_ZAP:=1800}"
   : "${TMO_NUCLEI:=900}"
@@ -263,10 +293,44 @@ validate_target() {
   printf '%s' "$d" | grep -qE '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$'
 }
 
-new_scan_id() { # target prefix
-  local t
-  t="$(printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9' '-' | sed 's/^-*//; s/-*$//' | cut -c1-32)"
-  printf '%s-%s-%s' "$2" "$t" "$(date +%Y%m%d-%H%M%S)"
+target_slug() { # target -> a name safe for a directory and a container name
+  printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9' '-' | sed 's/^-*//; s/-*$//' | cut -c1-32
+}
+
+# Runs live where their reports do, as SAST's do:
+#   reports/<target>/<UTC timestamp>/    one run: recon and scan phases together
+#   reports/<target>/latest              -> the newest run
+# A run's id, used in container and log names, is "<target>-<timestamp>".
+is_run_dir() { [ -f "$1/tasks.tsv" ] && [ -f "$1/meta.env" ]; }
+
+scan_id() { # sdir -> <target>-<timestamp>
+  printf '%s-%s' "$(basename "$(dirname "$1")")" "$(basename "$1")"
+}
+
+new_run_dir() { # target -> creates and prints reports/<target>/<timestamp>
+  local base d
+  base="$REPORTS_DIR/$(target_slug "$1")"
+  mkdir -p "$base"
+  d="$base/$(date -u +%Y%m%dT%H%M%SZ)"
+  while ! mkdir "$d" 2>/dev/null; do sleep 1; d="$base/$(date -u +%Y%m%dT%H%M%SZ)"; done
+  ln -sfn "$(basename "$d")" "$base/latest" 2>/dev/null || true
+  printf '%s' "$d"
+}
+
+# Drop a run that never started, and repoint latest at what is left.
+discard_run_dir() { # sdir
+  local base d best=""
+  base="$(dirname "$1")"
+  rm -rf "$1"
+  for d in "$base"/*/; do d="${d%/}"; [ -L "$d" ] || ! is_run_dir "$d" || best="$d"; done
+  if [ -n "$best" ]; then ln -sfn "$(basename "$best")" "$base/latest"
+  else rm -f "$base/latest"; rmdir "$base" 2>/dev/null || true; fi
+}
+
+set_meta() { # sdir KEY value
+  local tmp; tmp="$(mktemp)"
+  grep -v "^$2=" "$1/meta.env" > "$tmp"; printf '%s="%s"\n' "$2" "$3" >> "$tmp"
+  cat "$tmp" > "$1/meta.env"; rm -f "$tmp"
 }
 
 yn() { # prompt default(y|n)
@@ -309,7 +373,7 @@ init_scan_dir() { # sdir target domain hosts scope
   local sdir="$1"
   mkdir -p "$sdir/raw"
   cat > "$sdir/meta.env" <<EOF
-SI="$(basename "$sdir")"
+SI="$(scan_id "$sdir")"
 TARGET="$2"
 DOMAIN="$3"
 HOSTS="$4"
@@ -350,17 +414,31 @@ count_tasks() { # sdir status
   awk -F'\t' -v s="$2" '$2==s{c++} END{print c+0}' "$1/tasks.tsv" 2>/dev/null
 }
 
-resolve_scan() { # [name] -> full scan dir path
-  local name="${1:-}" d
+resolve_scan() { # [target | target/timestamp | path] -> full run dir path
+  local name="${1:-}" d best="" best_m=0 m
   if [ -n "$name" ]; then
-    d="$WS_DIR/scans/$name"
-    [ -d "$d" ] || { err "no such scan: $name (see: $0 list)"; return 1; }
-    echo "$d"
-    return 0
+    # <target>-<timestamp>, the id printed in hints and used in container names
+    case "$name" in
+      */*) : ;;
+      *-2[0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z)
+        name="${name%-*}/${name##*-}" ;;
+    esac
+    for d in "$name" "$REPORTS_DIR/$name" "$REPORTS_DIR/$(target_slug "$name")"; do
+      [ -d "$d" ] || continue
+      d="$(cd "$d" && pwd -P)"
+      if is_run_dir "$d"; then echo "$d"; return 0; fi
+      if [ -d "$d/latest" ] && is_run_dir "$d/latest"; then (cd "$d/latest" && pwd -P); return 0; fi
+    done
+    err "no such run: $name (see: $0 list)"; return 1
   fi
-  d="$(ls -1dt "$WS_DIR"/scans/*/ 2>/dev/null | head -n1)"
-  [ -n "$d" ] || { err "no scans found yet"; return 1; }
-  echo "${d%/}"
+  for d in "$REPORTS_DIR"/*/*/; do
+    d="${d%/}"
+    if [ -L "$d" ] || ! is_run_dir "$d"; then continue; fi
+    m="$(stat -c %Y "$d/meta.env" 2>/dev/null || stat -f %m "$d/meta.env" 2>/dev/null || echo 0)"
+    [ "$m" -ge "$best_m" ] && { best_m="$m"; best="$d"; }
+  done
+  [ -n "$best" ] || { err "no scans found yet"; return 1; }
+  echo "$best"
 }
 
 # ------------------------------------------------------------- docker core --
@@ -658,7 +736,7 @@ on_signal() {
 
 summary() { # sdir
   local sdir="$1" s
-  printf '\n%sScan summary (%s)%s\n' "$C_W" "$(basename "$sdir")" "$C_N"
+  printf '\n%sScan summary (%s)%s\n' "$C_W" "$(scan_id "$sdir")" "$C_N"
   for s in done failed skipped pending running; do
     printf '  %-8s %s\n' "$s" "$(count_tasks "$sdir" "$s")"
   done
@@ -684,8 +762,14 @@ json_escape() { # value -> JSON string body
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\n\r\t'
 }
 
+# Epoch seconds -> 2026-01-31T12:00:00Z. BSD date (macOS) takes -r, GNU date -d.
+iso_utc() {
+  date -u -r "$1" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null \
+    || date -u -d "@$1" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || true
+}
+
 write_manifest() { # sdir
-  local sdir="$1" target scope started finished duration line tools=""
+  local sdir="$1" target scope started finished duration line tools="" started_at="" finished_at=""
   target="$(grep '^TARGET=' "$sdir/meta.env" 2>/dev/null | cut -d= -f2- | tr -d '"')"
   scope="$(grep '^SCOPE=' "$sdir/meta.env" 2>/dev/null | cut -d= -f2- | tr -d '"')"
   started="$(grep '^STARTED_EPOCH=' "$sdir/meta.env" 2>/dev/null | cut -d= -f2- | tr -d '"')"
@@ -693,8 +777,9 @@ write_manifest() { # sdir
   duration=0
   case "$started" in
     ''|*[!0-9]*) : ;;
-    *) duration=$((finished - started)) ;;
+    *) duration=$((finished - started)); started_at="$(iso_utc "$started")" ;;
   esac
+  finished_at="$(iso_utc "$finished")"
 
   # One entry per task, exactly as tasks.tsv recorded it. The aggregator rolls
   # these up per tool; doing it here would throw away which host failed.
@@ -718,6 +803,9 @@ write_manifest() { # sdir
   "repository": "$(json_escape "$target")",
   "languages": "$(json_escape "$scope")",
   "duration_seconds": $duration,
+  "timestamp": "$(json_escape "$(scan_id "$sdir")")",
+  "started_at": "$started_at",
+  "finished_at": "$finished_at",
   "tasks": [$tools]
 }
 JSON
@@ -774,25 +862,313 @@ ensure_report_image() {
   return 1
 }
 
+# Validate the gate and the reporting severities, and normalise the latter into
+# DK_REPORT_SEVERITIES as a space-separated list. Dies on a bad value.
+normalise_severities() { # list -> normalised list on stdout, rc 1 + the bad word
+  local raw word out="" all="critical high medium low info"
+  raw="$(printf '%s' "$1" | tr 'A-Z,' 'a-z ')"
+  for word in $raw; do
+    if [ "$word" = "all" ]; then out="$all"; break; fi
+    case " $all " in *" $word "*) : ;; *) printf '%s' "$word"; return 1 ;; esac
+    case " $out " in *" $word "*) : ;; *) out="${out:+$out }$word" ;; esac
+  done
+  [ -n "$out" ] || out="$all"
+  printf '%s' "$out"
+}
+
+check_gate_and_severities() {
+  case "$DK_FAIL_ON" in
+    none|info|low|medium|high|critical) : ;;
+    *) die "invalid --fail-on: $DK_FAIL_ON (none|info|low|medium|high|critical)" ;;
+  esac
+  local norm
+  norm="$(normalise_severities "${DK_REPORT_SEVERITIES:-all}")" \
+    || die "unknown severity '$norm' in DK_REPORT_SEVERITIES / --severity - use: critical high medium low info, or all"
+  DK_REPORT_SEVERITIES="$norm"
+}
+
 run_report() { # sdir
   local sdir="$1"
   ensure_report_image || die "could not build $IMAGE_REPORT"
   write_manifest "$sdir"
+  local -a args
+  args=(--results /out
+        --fail-on "${DK_FAIL_ON:-none}" --min-confidence "${DK_MIN_CONFIDENCE:-0}"
+        --severities "${DK_REPORT_SEVERITIES:-all}"
+        --max-snippet-lines "${DK_REPORT_MAX_EVIDENCE_LINES:-60}")
+  [ "${DK_REPORT_FULL:-1}" = "1" ] || args+=(--no-full-report)
+  [ "${DK_REPORT_REDACT_SECRETS:-1}" = "1" ] || args+=(--no-redact)
+  # A scan that has been through Claude keeps what it added whenever its reports
+  # are rewritten: the review's findings, and triage's annotations.
+  [ -f "$sdir/findings/claude-review.json" ] && args+=(--claude-review /out/findings/claude-review.json)
+  [ -f "$sdir/findings/triage.json" ] && args+=(--triage /out/findings/triage.json)
   docker run --rm \
     --security-opt no-new-privileges --cap-drop ALL \
     --memory "${DK_MEMORY:-2g}" --pids-limit "${DK_PIDS:-512}" \
     --network none \
     -v "$sdir":/out \
-    "$IMAGE_REPORT" \
-    --results /out \
-    --fail-on "${DK_FAIL_ON:-none}" --min-confidence "${DK_MIN_CONFIDENCE:-0}"
+    "$IMAGE_REPORT" "${args[@]}"
 }
 
-publish_report() { # sdir
-  local sdir="$1" name
-  name="$(basename "$sdir")"
-  mkdir -p "$REPORTS_DIR/$name"
-  cp -Rf "$sdir/." "$REPORTS_DIR/$name/" 2>/dev/null || true
+# The aggregator runs as root, the Claude containers as the operator. One pass
+# makes the scan directory theirs again, using an image that is already here.
+fix_perms() { # dir
+  docker run --rm --network none --user 0 --entrypoint sh \
+    -v "$1":/fix "$IMAGE_REPORT" \
+    -c "chown -R $(id -u):$(id -g) /fix 2>/dev/null; chmod -R u+rwX /fix 2>/dev/null" \
+    >/dev/null 2>&1 || true
+}
+
+# ------------------------------------------------------------- Claude -------
+# Two roles, two containers of the same image, with different mounts:
+#
+#   review   an analyst of what the scan captured, run before aggregation. It
+#            reads raw/ read-only and writes findings/claude-review.json. It has
+#            no way to reach the target: no probe, no request, only files.
+#   triage   a second pair of eyes, run after the first aggregation. It sees
+#            report-full.html read-only and a scratch directory to write its
+#            answer to - not raw/, not findings.json.
+#
+# Neither sees other scans or the host. Credentials come from the operator's
+# environment and are passed by name, never read from config.
+
+triage_digest() {
+  local f="$DK_ROOT/triage/triage.py"
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$f" | cut -d' ' -f1
+  else
+    sha256sum "$f" | cut -d' ' -f1
+  fi
+}
+
+# Build the Claude image if it is missing or was baked from a different triage.py.
+ensure_triage_image() {
+  local want built plat=""
+  want="$(triage_digest)"
+  built="$(docker image inspect --format '{{index .Config.Labels "kit.triage.sha256"}}' \
+           "$IMAGE_TRIAGE" 2>/dev/null)"
+  if docker image inspect "$IMAGE_TRIAGE" >/dev/null 2>&1 && [ -n "$want" ] \
+     && [ "$built" = "$want" ]; then
+    return 0
+  fi
+  log "building $IMAGE_TRIAGE (Claude Code ${DK_CLAUDE_VERSION:-latest}) ..."
+  [ -n "${DK_PLATFORM:-}" ] && plat="--platform $DK_PLATFORM"
+  # shellcheck disable=SC2086
+  if docker build -q $plat --label "kit.triage.sha256=$want" \
+       --build-arg "CLAUDE_CODE_VERSION=${DK_CLAUDE_VERSION:-latest}" \
+       -t "$IMAGE_TRIAGE" -f "$DK_ROOT/triage/Dockerfile" "$DK_ROOT/triage" >/dev/null 2>&1; then
+    return 0
+  fi
+  if docker image inspect "$IMAGE_TRIAGE" >/dev/null 2>&1; then
+    warn "could not rebuild $IMAGE_TRIAGE - using the previously built one"
+    return 0
+  fi
+  return 1
+}
+
+# "required: A B" / "optional: C D" - the environment variables a backend needs.
+claude_backend_vars() { # backend
+  case "$1" in
+    subscription) echo "required: CLAUDE_CODE_OAUTH_TOKEN"; echo "optional:" ;;
+    api)          echo "required: ANTHROPIC_API_KEY"; echo "optional: ANTHROPIC_BASE_URL" ;;
+    bedrock)      echo "required: AWS_REGION"
+                  echo "optional: AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_BEARER_TOKEN_BEDROCK ANTHROPIC_BEDROCK_BASE_URL" ;;
+    vertex)       echo "required: ANTHROPIC_VERTEX_PROJECT_ID CLOUD_ML_REGION GOOGLE_APPLICATION_CREDENTIALS"
+                  echo "optional: ANTHROPIC_VERTEX_BASE_URL" ;;
+    *)            return 1 ;;
+  esac
+}
+
+claude_provider() {
+  case "${DK_CLAUDE_BACKEND:-subscription}" in
+    subscription|api) echo "Anthropic" ;; bedrock) echo "AWS Bedrock" ;; vertex) echo "Google Vertex AI" ;;
+  esac
+}
+
+# Is Claude usable? Prints the reason and returns 1 if not.
+claude_preflight() {
+  local backend="${DK_CLAUDE_BACKEND:-subscription}" req v
+  claude_backend_vars "$backend" >/dev/null 2>&1 || {
+    err "DK_CLAUDE_BACKEND must be one of: subscription api bedrock vertex"; return 1; }
+  req="$(claude_backend_vars "$backend" | sed -n 's/^required: *//p')"
+  for v in $req; do
+    eval "[ -n \"\${$v:-}\" ]" || {
+      err "backend '$backend' needs $v in the environment (credentials are never read from config)"
+      return 1; }
+  done
+  if [ "$backend" = "bedrock" ] && [ -z "${AWS_BEARER_TOKEN_BEDROCK:-}" ] \
+     && { [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; }; then
+    err "backend 'bedrock' needs AWS_BEARER_TOKEN_BEDROCK, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+    return 1
+  fi
+  if [ "$backend" = "vertex" ] && [ ! -f "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]; then
+    err "GOOGLE_APPLICATION_CREDENTIALS does not name a file: ${GOOGLE_APPLICATION_CREDENTIALS:-}"
+    return 1
+  fi
+  if { [ "$backend" = "bedrock" ] || [ "$backend" = "vertex" ]; } && [ -z "${DK_CLAUDE_MODEL:-}" ]; then
+    warn "set DK_CLAUDE_MODEL to the model id enabled in your $backend account"
+  fi
+  return 0
+}
+
+# Wall-clock limit for a foreground command; $1 seconds, $2 container to remove.
+run_with_timeout() {
+  local secs="$1" cname="$2" rc=0 pid wd
+  shift 2
+  "$@" & pid=$!
+  (
+    waited=0
+    while [ "$waited" -lt "$secs" ]; do
+      kill -0 "$pid" 2>/dev/null || exit 0
+      sleep 2; waited=$((waited + 2))
+    done
+    docker rm -f "$cname" >/dev/null 2>&1
+    kill -TERM "$pid" 2>/dev/null
+  ) & wd=$!
+  wait "$pid" || rc=$?
+  kill -TERM "$wd" 2>/dev/null
+  wait "$wd" 2>/dev/null || true
+  return "$rc"
+}
+
+# Run one Claude container. $1 = review|triage, $2 = scan directory. Returns 0
+# when its output file was written, 3 when the backend was unusable, non-zero
+# otherwise; the caller decides whether that is fatal.
+claude_run() {
+  local mode="$1" sdir="$2" out_name scratch="" backend="${DK_CLAUDE_BACKEND:-subscription}"
+  local cname="dastkit-claude-$mode-$$" v kv timeout_s dest rc
+  case "$mode" in
+    review) out_name="claude-review.json"; timeout_s="${DK_CLAUDE_REVIEW_TIMEOUT:-3600}" ;;
+    triage) out_name="triage.json";        timeout_s="${DK_TRIAGE_TIMEOUT:-3600}" ;;
+    *) err "unknown Claude mode: $mode"; return 1 ;;
+  esac
+  claude_preflight || return 1
+  ensure_triage_image || { err "could not build the Claude image"; return 1; }
+
+  local -a args=(run --rm --name "$cname"
+    --network "${DK_CLAUDE_NETWORK:-bridge}"
+    --read-only
+    --security-opt no-new-privileges --cap-drop ALL
+    --memory "${DK_MEMORY:-2g}" --cpus "${DK_CPUS:-2}" --pids-limit "${DK_PIDS:-512}"
+    --tmpfs "/tmp:rw,noexec,nosuid,size=2g"
+    --user "$(id -u):$(id -g)"
+    -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/cache)
+  [ -n "${DK_PLATFORM:-}" ] && args+=(--platform "$DK_PLATFORM")
+
+  mkdir -p "$sdir/findings"
+  fix_perms "$sdir"
+  if [ "$mode" = "review" ]; then
+    # What the scan captured, read-only: this is the role that may read raw output.
+    [ -d "$sdir/raw" ] || { err "no raw output in $sdir to review"; return 1; }
+    args+=(-v "$sdir/raw:/data:ro" -v "$sdir/findings:/out/findings:rw")
+  else
+    # Only the finished report, and somewhere to put the answer. Not raw/, not
+    # findings.json.
+    [ -f "$sdir/report-full.html" ] || { err "triage reads report-full.html, and $sdir has none"; return 1; }
+    scratch="$(mktemp -d "${TMPDIR:-/tmp}/dastkit-triage.XXXXXX")" || return 1
+    chmod 0777 "$scratch"
+    args+=(-v "$sdir/report-full.html:/in/report-full.html:ro" -v "$scratch:/out/findings:rw")
+  fi
+
+  # Non-secret settings, by value. Credentials, by name only.
+  for v in DK_CLAUDE_BACKEND DK_CLAUDE_MODEL DK_CLAUDE_CALL_TIMEOUT DK_CLAUDE_EXPOSURE \
+           DK_CLAUDE_APP_CONTEXT DK_CLAUDE_REVIEW_GENERAL DK_CLAUDE_CHECKS \
+           DK_CLAUDE_CUSTOM_CHECKS DK_CLAUDE_CHECK_SEVERITY DK_TRIAGE_SEVERITIES \
+           DK_TRIAGE_MAX_FINDINGS DK_TRIAGE_BATCH_SIZE; do
+    eval "args+=(-e \"$v=\${$v:-}\")"
+  done
+  for kv in $(claude_backend_vars "$backend" | sed 's/^[a-z]*: *//'); do
+    eval "[ -n \"\${$kv:-}\" ]" && args+=(-e "$kv")
+  done
+  case "$backend" in
+    bedrock) args+=(-e CLAUDE_CODE_USE_BEDROCK=1) ;;
+    vertex)  args+=(-e CLAUDE_CODE_USE_VERTEX=1
+                    -v "$GOOGLE_APPLICATION_CREDENTIALS:/run/gcp-credentials.json:ro"
+                    -e GOOGLE_APPLICATION_CREDENTIALS=/run/gcp-credentials.json) ;;
+  esac
+  args+=("$IMAGE_TRIAGE" "$mode" --results /out --data /data --report /in/report-full.html)
+
+  [ "${DK_DEBUG:-0}" = "1" ] && log "docker ${args[*]}"
+  dest="$sdir/findings/$out_name"
+  rm -f "$dest"
+  run_with_timeout "$timeout_s" "$cname" docker "${args[@]}"
+  rc=$?
+  docker rm -f "$cname" >/dev/null 2>&1
+  if [ -n "$scratch" ]; then
+    [ -f "$scratch/$out_name" ] && cp "$scratch/$out_name" "$dest"
+    rm -rf "$scratch"
+  fi
+  # Exit 3: the backend was unusable and nothing came back. The file holds only
+  # errors, and must not be applied by a later `dastkit report`.
+  if [ "$rc" = "3" ]; then
+    rm -f "$dest"
+    return 3
+  fi
+  [ -f "$dest" ] || return "${rc:-1}"
+  return 0
+}
+
+# Claude as a review tool. Does not rewrite the reports: the caller aggregates next.
+run_claude_review() { # sdir
+  local sdir="$1"
+  banner "Claude review (${DK_CLAUDE_BACKEND:-subscription}, captured output only, read-only)"
+  warn "the scan's raw tool output - which may hold response bodies, tokens and personal data - leaves this machine for $(claude_provider)"
+  if ! claude_run review "$sdir"; then
+    warn "Claude review did not complete - the reports carry no findings from it"
+    return 1
+  fi
+  ok "Claude review: $sdir/findings/claude-review.json"
+}
+
+# Claude as triage. The caller aggregates again so the reports carry the result;
+# a failure leaves the first-pass reports in place: complete, just unannotated.
+run_claude_triage() { # sdir
+  local sdir="$1"
+  banner "Claude triage (${DK_CLAUDE_BACKEND:-subscription}, report-full.html only, ${DK_TRIAGE_SEVERITIES:-critical high})"
+  warn "report-full.html, with the evidence it quotes, leaves this machine for $(claude_provider)"
+  if [ ! -f "$sdir/report-full.html" ]; then
+    warn "triage reads report-full.html and $sdir has none (DK_REPORT_FULL=0?) - skipping"
+    return 1
+  fi
+  if ! claude_run triage "$sdir"; then
+    warn "triage did not complete - the reports carry no verdicts or fix plan"
+    return 1
+  fi
+  ok "Claude triage: $sdir/findings/triage.json"
+}
+
+# Everything that turns a finished scan's raw output into its report set,
+# including the two optional Claude roles. rc 2 is the --fail-on gate.
+build_reports() { # sdir
+  local sdir="$1" rc=0 review_rc=0 triage_rc=0 scope
+  scope="$(grep '^SCOPE=' "$sdir/meta.env" 2>/dev/null | cut -d= -f2- | tr -d '"')"
+  # A recon run finds hosts, not weaknesses: there is nothing for Claude to judge.
+  if [ "$scope" != "recon" ] && [ "${DK_CLAUDE_REVIEW:-0}" = "1" ]; then
+    run_claude_review "$sdir" || review_rc=$?
+  fi
+  run_report "$sdir" >> "$LOGS_DIR/report-$(scan_id "$sdir").log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then return "$rc"; fi
+  if [ "$scope" != "recon" ] && [ "${DK_TRIAGE:-0}" = "1" ]; then
+    if run_claude_triage "$sdir"; then
+      run_report "$sdir" >> "$LOGS_DIR/report-$(scan_id "$sdir").log" 2>&1 || rc=$?
+      [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && return "$rc"
+    else
+      triage_rc=$?
+    fi
+  fi
+  fix_perms "$sdir"
+  [ "$review_rc" != "0" ] && [ "${DK_CLAUDE_REVIEW_REQUIRED:-0}" = "1" ] && return 4
+  [ "$triage_rc" != "0" ] && [ "${DK_TRIAGE_REQUIRED:-0}" = "1" ] && return 4
+  return "$rc"
+}
+
+print_report_paths() { # sdir
+  local sdir="$1" base="$1"
+  ok "report:    $base/report.html"
+  log "printable: $base/report-printable.html"
+  [ -f "$sdir/report-full.html" ] && log "full:      $base/report-full.html"
+  [ -f "$sdir/report-triaged.html" ] && log "triaged:   $base/report-triaged.html"
+  log "data:      $base/findings/ (findings.json, summary.md, dastkit.sarif)"
 }
 
 finish_scan() { # sdir
@@ -802,30 +1178,35 @@ finish_scan() { # sdir
   summary "$sdir"
   log "building the report set ..."
   local rc=0
-  run_report "$sdir" > "$LOGS_DIR/report-$(basename "$sdir").log" 2>&1 || rc=$?
+  : > "$LOGS_DIR/report-$(scan_id "$sdir").log"
+  build_reports "$sdir" || rc=$?
   # Exit 2 is the --fail-on gate tripping. The report was written and is the
   # whole point of the run, so it is published and the gate is passed up to the
   # caller's exit code; treating it as a failed report would throw the findings
   # away at exactly the moment they matter most.
-  if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
-    publish_report "$sdir"
-    ok "report:    $REPORTS_DIR/$(basename "$sdir")/report.html"
-    log "printable: $REPORTS_DIR/$(basename "$sdir")/report-printable.html"
+  if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ] || [ "$rc" -eq 4 ]; then
+    print_report_paths "$sdir"
   else
-    warn "report generation failed (see $LOGS_DIR/report-$(basename "$sdir").log)"
-    tail -n 5 "$LOGS_DIR/report-$(basename "$sdir").log" 2>/dev/null | sed 's/^/  /'
+    warn "report generation failed (see $LOGS_DIR/report-$(scan_id "$sdir").log)"
+    tail -n 5 "$LOGS_DIR/report-$(scan_id "$sdir").log" 2>/dev/null | sed 's/^/  /'
   fi
-  ok "scan finished: $(basename "$sdir")"
+  ok "scan finished: $(scan_id "$sdir")"
   if [ "$rc" -eq 2 ]; then
     warn "the --fail-on gate tripped: a finding at or above $DK_FAIL_ON survived"
   fi
+  [ "$rc" -eq 4 ] && warn "a Claude step that was marked required did not complete"
   return "$rc"
 }
 
-run_loop() { # sdir
+run_loop() { # sdir  - run the pending tasks, then finish (report) the run
+  run_tasks "$1" || return $?
+  finish_scan "$1"
+}
+
+run_tasks() { # sdir  - run the pending tasks only; 10 = paused
   local sdir="$1"
   CUR_SDIR="$sdir"
-  SI="$(basename "$sdir")"
+  SI="$(scan_id "$sdir")"
   PAUSE_FLAG="$sdir/paused"
   [ -f "$PAUSE_FLAG" ] && rm -f "$PAUSE_FLAG"
   trap on_signal INT TERM
@@ -891,7 +1272,7 @@ run_loop() { # sdir
     fi
   done
   trap - INT TERM
-  finish_scan "$sdir"
+  return 0
 }
 
 # ------------------------------------------------------------- prompts ------
@@ -933,7 +1314,7 @@ cmd_init() {
   mkdir -p "$CFG/web" "$CFG/email" "$CFG/dns" \
            "$TPL_DIR/nmap" "$TPL_DIR/testssl" "$TPL_DIR/pytools" "$TPL_DIR/theharvester" \
            "$TPL_DIR/webscan" \
-           "$REPORTS_DIR" "$WS_DIR/scans" "$LOGS_DIR"
+           "$REPORTS_DIR" "$LOGS_DIR"
   load_config
   local ctx img dockerfile context lbl
   for ctx in nmap testssl pytools theharvester webscan report; do
@@ -964,6 +1345,10 @@ cmd_init() {
       err "build failed for $img (see $dockerfile)"
     fi
   done
+  # The Claude image is only worth building where review or triage is switched on.
+  if [ "${DK_TRIAGE:-0}" = "1" ] || [ "${DK_CLAUDE_REVIEW:-0}" = "1" ]; then
+    if ensure_triage_image; then ok "built $IMAGE_TRIAGE"; else err "build failed for $IMAGE_TRIAGE (see triage/Dockerfile)"; fi
+  fi
   for img in "$IMAGE_ZAP" "$IMAGE_NUCLEI" "$IMAGE_SUBFINDER" "$IMAGE_DNSX"; do
     if docker image inspect "$img" >/dev/null 2>&1; then
       ok "present: $img"
@@ -1010,6 +1395,7 @@ verify_tools() {
 
 cmd_scan() {
   local target="" scope="" hosts_extra="" domain="" auto=0 flag_throttle=0
+  local flag_sev="" flag_full="" flag_review="" flag_triage=""
   DK_NETWORK="${DK_NETWORK:-}"; DK_FAIL_ON="${DK_FAIL_ON:-none}"
   DK_MIN_CONFIDENCE="${DK_MIN_CONFIDENCE:-0}"; DK_DEBUG="${DK_DEBUG:-0}"
   while [ $# -gt 0 ]; do
@@ -1023,6 +1409,12 @@ cmd_scan() {
       --fail-on)  shift; DK_FAIL_ON="${1:-none}" ;;
       --min-confidence) shift; DK_MIN_CONFIDENCE="${1:-0}" ;;
       --throttle) flag_throttle=1 ;;
+      -s|--severity) shift; flag_sev="${1:-}" ;;
+      --no-full-report) flag_full=0 ;;
+      --claude-review)    flag_review=1 ;;
+      --no-claude-review) flag_review=0 ;;
+      --triage)           flag_triage=1 ;;
+      --no-triage)        flag_triage=0 ;;
       --debug)    DK_DEBUG=1 ;;
       -h|--help)  usage; return 0 ;;
       -*)         die "unknown option: $1 (see: $0 help)" ;;
@@ -1030,7 +1422,7 @@ cmd_scan() {
     esac
     shift
   done
-  [ -n "$target" ] || die "usage: $0 scan <IP|domain> [--scope web,email,dns] [--hosts \"h1 h2\"] [--domain d] [--api-spec spec.json] [--auto] [--throttle]"
+  [ -n "$target" ] || die "usage: $0 scan <IP|domain> [--scope web,email,dns] [--hosts \"h1 h2\"] [--domain d] [--api-spec spec.json] [--auto] [--throttle] [--severity list] [--triage] [--claude-review]"
   validate_target "$target" || die "invalid target: $target (expected an IP address or domain)"
   require_docker
   # Flags outrank the config files, so anything set on the command line is
@@ -1042,16 +1434,25 @@ cmd_scan() {
   [ "$flag_fail" != "none" ] && DK_FAIL_ON="$flag_fail"
   [ "$flag_conf" != "0" ] && DK_MIN_CONFIDENCE="$flag_conf"
   [ "$flag_debug" = "1" ] && DK_DEBUG=1
+  [ -n "$flag_sev" ]    && DK_REPORT_SEVERITIES="$flag_sev"
+  [ -n "$flag_full" ]   && DK_REPORT_FULL="$flag_full"
+  [ -n "$flag_review" ] && DK_CLAUDE_REVIEW="$flag_review"
+  [ -n "$flag_triage" ] && DK_TRIAGE="$flag_triage"
+  # Triage reads report-full.html and nothing else, so it needs it.
+  if [ "${DK_TRIAGE:-0}" = "1" ] && [ "${DK_REPORT_FULL:-1}" != "1" ]; then
+    warn "triage reads report-full.html - writing it although DK_REPORT_FULL=0"
+    DK_REPORT_FULL=1
+  fi
   # THROTTLE=1 in dastkit.conf already applied the profile inside load_config;
   # only re-apply here if --throttle asked for it and the config didn't.
   [ "$flag_throttle" = "1" ] && [ "${THROTTLE:-0}" != "1" ] && { THROTTLE=1; apply_throttle_profile; }
-  case "$DK_FAIL_ON" in
-    none|info|low|medium|high|critical) : ;;
-    *) die "invalid --fail-on: $DK_FAIL_ON (none|info|low|medium|high|critical)" ;;
-  esac
+  check_gate_and_severities
+  if [ "${DK_TRIAGE:-0}" = "1" ] || [ "${DK_CLAUDE_REVIEW:-0}" = "1" ]; then
+    claude_preflight || die "Claude is switched on but not usable - fix the above, or pass --no-triage / --no-claude-review"
+  fi
   require_images_all
 
-  local isip=0
+  local sdir="" isip=0
   is_ip "$target" && isip=1
   if [ $isip -eq 0 ]; then
     [ -n "$domain" ] || domain="$target"
@@ -1079,14 +1480,14 @@ cmd_scan() {
     log "so the scan covers the wider attack surface - not just one hostname."
     echo ""
     if yn "Run domain recon now and review discovered hosts before scanning? [Y/n] " y; then
-      local rid rsdir
-      rid="$(new_scan_id "$target" "recon")"
-      rsdir="$WS_DIR/scans/$rid"
-      init_scan_dir "$rsdir" "$target" "$domain" "$target" "recon"
-      build_recon_plan "$rsdir" "$domain"
-      show_plan "$rsdir"
-      run_loop "$rsdir"
-      local rhosts n_hosts
+      # Recon is the first phase of this run, not a run of its own: same
+      # directory, one report at the end covering both phases.
+      sdir="$(new_run_dir "$target")"
+      init_scan_dir "$sdir" "$target" "$domain" "$target" "recon"
+      build_recon_plan "$sdir" "$domain"
+      show_plan "$sdir"
+      run_tasks "$sdir" || { warn "recon left paused. resume with: $0 resume $(scan_id "$sdir")  (finishes the recon phase only)"; return 10; }
+      local rsdir="$sdir" rhosts n_hosts
       rhosts="$(collect_recon_hosts "$rsdir" "$domain")"
       n_hosts="$(printf '%s\n' "$rhosts" | grep -c . || true)"
       if [ -n "$rhosts" ]; then
@@ -1131,15 +1532,26 @@ cmd_scan() {
   esac
 
   # ---- plan + confirm ----
-  local sid sdir
-  sid="$(new_scan_id "$target" "scan")"
-  sdir="$WS_DIR/scans/$sid"
-  init_scan_dir "$sdir" "$target" "$domain" "$hosts" "$scope"
+  local sid
+  if [ -z "$sdir" ]; then
+    sdir="$(new_run_dir "$target")"
+    init_scan_dir "$sdir" "$target" "$domain" "$hosts" "$scope"
+  else
+    # The recon phase already created this run; record the scan that follows it.
+    set_meta "$sdir" HOSTS "$hosts"; set_meta "$sdir" SCOPE "$scope"; set_meta "$sdir" DOMAIN "$domain"
+  fi
+  sid="$(scan_id "$sdir")"
   build_plan "$sdir" "$target" "$domain" "$hosts" "$scope"
   show_plan "$sdir"
   if [ $auto -eq 0 ]; then
     if ! yn "Start scan '$sid'? [Y/n] " y; then
-      rm -rf "$sdir"
+      if [ -n "$(awk -F'\t' '$2!="pending"' "$sdir/tasks.tsv")" ]; then
+        # Recon already ran and has output worth a report; the scan is what is dropped.
+        awk -F'\t' '$2!="pending"' "$sdir/tasks.tsv" > "$sdir/tasks.tsv.new" && mv "$sdir/tasks.tsv.new" "$sdir/tasks.tsv"
+        log "scan not started - reporting the recon phase only."
+        finish_scan "$sdir"; return $?
+      fi
+      discard_run_dir "$sdir"
       log "aborted - nothing started."
       return 1
     fi
@@ -1170,12 +1582,12 @@ cmd_recon() {
   [ -n "$domain" ] || die "target is an IP - recon needs a domain: --domain example.com"
 
   local sid sdir
-  sid="$(new_scan_id "$target" "recon")"
-  sdir="$WS_DIR/scans/$sid"
+  sdir="$(new_run_dir "$target")"
+  sid="$(scan_id "$sdir")"
   init_scan_dir "$sdir" "$target" "$domain" "$target" "recon"
   build_recon_plan "$sdir" "$domain"
   show_plan "$sdir"
-  yn "Start recon '$sid'? [Y/n] " y || { rm -rf "$sdir"; log "aborted."; return 1; }
+  yn "Start recon '$sid'? [Y/n] " y || { discard_run_dir "$sdir"; log "aborted."; return 1; }
   run_loop "$sdir"
   local rc=$?
   [ $rc -eq 10 ] && { warn "recon left paused. resume with: $0 resume $sid"; return 10; }
@@ -1188,9 +1600,7 @@ cmd_recon() {
   if [ -n "$hosts" ]; then
     printf '%s\n' "$hosts" | sed 's/^/  /'
   fi
-  mkdir -p "$REPORTS_DIR/$sid"
-  [ -n "$hosts" ] && printf '%s\n' "$hosts" > "$REPORTS_DIR/$sid/hosts.txt"
-  cp -Rf "$sdir/." "$REPORTS_DIR/$sid/" 2>/dev/null || true
+  [ -n "$hosts" ] && printf '%s\n' "$hosts" > "$sdir/hosts.txt"
   echo ""
   if [ -n "$hosts" ]; then
     log "To scan the widened scope:"
@@ -1208,10 +1618,10 @@ cmd_pause() {
   sdir="$(resolve_scan "${1:-}")" || return 1
   [ -f "$sdir/tasks.tsv" ] || die "not a scan dir: $sdir"
   touch "$sdir/paused"
-  log "pause flag set for $(basename "$sdir")."
+  log "pause flag set for $(scan_id "$sdir")."
   log "A running scan stops the current container and exits between tasks;"
   log "you can also press Ctrl+C in its terminal for an immediate pause."
-  log "Resume with:  $0 resume $(basename "$sdir")"
+  log "Resume with:  $0 resume $(scan_id "$sdir")"
 }
 
 cmd_resume() {
@@ -1224,17 +1634,17 @@ cmd_resume() {
   pending="$(count_tasks "$sdir" pending)"
   running="$(count_tasks "$sdir" running)"
   if [ "$pending" -eq 0 ] && [ "$running" -eq 0 ]; then
-    log "nothing to resume - scan already finished (run: $0 report $(basename "$sdir"))"
+    log "nothing to resume - scan already finished (run: $0 report $(scan_id "$sdir"))"
     return 0
   fi
   # a task interrupted mid-flight is requeued
   local tmp
   tmp="$(mktemp)"
   awk -F'\t' -v OFS='\t' '$2=="running"{$2="pending"}1' "$sdir/tasks.tsv" > "$tmp" && mv "$tmp" "$sdir/tasks.tsv"
-  log "resuming $(basename "$sdir") ..."
+  log "resuming $(scan_id "$sdir") ..."
   run_loop "$sdir"
   local rc=$?
-  [ $rc -eq 10 ] && warn "left paused again. resume with: $0 resume $(basename "$sdir")"
+  [ $rc -eq 10 ] && warn "left paused again. resume with: $0 resume $(scan_id "$sdir")"
   return $rc
 }
 
@@ -1263,33 +1673,63 @@ cmd_status() {
 }
 
 cmd_report() {
-  local sdir
-  sdir="$(resolve_scan "${1:-}")" || return 1
+  local arg="" cli_sev="" cli_full="" sdir rc=0 claude_only="${DK_CLAUDE_LOCATE_ONLY:-}"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -s|--severity)    shift; cli_sev="${1:-}" ;;
+      --no-full-report) cli_full=0 ;;
+      -*)               die "unknown option: $1" ;;
+      *)                arg="$1" ;;
+    esac
+    shift
+  done
+  sdir="$(resolve_scan "$arg")" || return 1
   require_docker
   load_config
+  [ -n "$cli_sev" ]  && DK_REPORT_SEVERITIES="$cli_sev"
+  [ -n "$cli_full" ] && DK_REPORT_FULL="$cli_full"
+  check_gate_and_severities
   ensure_report_image \
     || die "the aggregator image is missing and could not be built - run: $0 init"
-  log "building the report set for $(basename "$sdir") ..."
-  local rc=0
+
+  if [ -n "$claude_only" ]; then
+    [ -d "$sdir/raw" ] || die "no raw output in $sdir"
+    : > "$LOGS_DIR/report-$(scan_id "$sdir").log"
+    # The first pass writes report-full.html, which triage reads.
+    [ "$claude_only" = "triage" ] && [ ! -f "$sdir/report-full.html" ] && {
+      DK_REPORT_FULL=1; run_report "$sdir" >> "$LOGS_DIR/report-$(scan_id "$sdir").log" 2>&1 || true; }
+    run_claude_"$claude_only" "$sdir" || return 1
+    run_report "$sdir" >> "$LOGS_DIR/report-$(scan_id "$sdir").log" 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && die "report generation failed (scan dir: $sdir)"
+    fix_perms "$sdir"
+    print_report_paths "$sdir"
+    return "$rc"
+  fi
+
+  log "building the report set for $(scan_id "$sdir") ..."
   run_report "$sdir" || rc=$?
   # rc 2 is the --fail-on gate tripping, not a failure to produce the report.
   [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && die "report generation failed (scan dir: $sdir)"
-  publish_report "$sdir"
-  ok "report: $REPORTS_DIR/$(basename "$sdir")/report.html"
-  log "       printable: $REPORTS_DIR/$(basename "$sdir")/report-printable.html"
+  fix_perms "$sdir"
+  print_report_paths "$sdir"
   return "$rc"
 }
+
+# `triage` and `review` run one Claude role on an existing scan, then rewrite its
+# reports. They are `report` with the role switched on.
+cmd_triage() { DK_CLAUDE_LOCATE_ONLY=triage cmd_report "$@"; }
+cmd_review() { DK_CLAUDE_LOCATE_ONLY=review cmd_report "$@"; }
 
 cmd_list() {
   local d found=0
   echo ""
-  printf '  %-46s %-12s %-16s %s\n' "SCAN" "TARGET" "SCOPE" "PROGRESS"
-  for d in $(ls -1dt "$WS_DIR"/scans/*/ 2>/dev/null); do
+  printf '  %-46s %-12s %-16s %s\n' "RUN (target/timestamp)" "TARGET" "SCOPE" "PROGRESS"
+  for d in $(ls -1dt "$REPORTS_DIR"/*/*/ 2>/dev/null); do
     d="${d%/}"
-    [ -d "$d" ] || continue
+    if [ -L "$d" ] || ! is_run_dir "$d"; then continue; fi
     found=1
     local name target scope pr total
-    name="$(basename "$d")"
+    name="$(basename "$(dirname "$d")")/$(basename "$d")"
     target="$(grep '^TARGET=' "$d/meta.env" 2>/dev/null | cut -d= -f2 | tr -d '"')"
     scope="$(grep '^SCOPE=' "$d/meta.env" 2>/dev/null | cut -d= -f2 | tr -d '"')"
     total="$(wc -l < "$d/tasks.tsv" 2>/dev/null | tr -d ' ')"
@@ -1312,7 +1752,7 @@ cmd_clean() {
   done
   require_docker
   local pat ids
-  if [ -n "$name" ]; then pat="dk-$name-"; else pat="dk-"; fi
+  if [ -n "$name" ]; then pat="dk-${name//\//-}-"; else pat="dk-"; fi
   ids="$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep "^$pat" || true)"
   if [ -n "$ids" ]; then
     log "removing containers:"
@@ -1322,10 +1762,12 @@ cmd_clean() {
     log "no dastkit containers to remove."
   fi
   if [ $all -eq 1 ] && [ -n "$name" ]; then
-    rm -rf "$WS_DIR/scans/$name" "$REPORTS_DIR/$name"
-    log "removed scan data for $name"
+    case "$name" in
+      */*) discard_run_dir "$(resolve_scan "$name")" || return 1; log "removed run $name" ;;
+      *)   rm -rf "$REPORTS_DIR/$(target_slug "$name")"; log "removed all runs of $name" ;;
+    esac
   fi
-  ok "clean done (use 'clean <scan-id> --all' to also delete scan data)"
+  ok "clean done (use 'clean <run> --all' to also delete scan data)"
 }
 
 cmd_config() {
@@ -1377,6 +1819,29 @@ cmd_doctor() {
       err "missing: $img"; problems=$((problems + 1))
     fi
   done
+
+  banner "Claude (review tool, triage)"
+  if [ "${DK_CLAUDE_REVIEW:-0}" = "1" ]; then
+    ok "review tool enabled (DK_CLAUDE_REVIEW=1): reads the scan's raw tool output"
+  else
+    log "review tool off - set DK_CLAUDE_REVIEW=1 or pass --claude-review to scan (raw output is sent to the model provider)"
+  fi
+  if [ "${DK_TRIAGE:-0}" = "1" ]; then
+    ok "triage enabled (DK_TRIAGE=1): reads report-full.html only, severities ${DK_TRIAGE_SEVERITIES:-critical high}"
+  else
+    log "triage off - set DK_TRIAGE=1 or pass --triage to scan (report-full.html is sent to the model provider)"
+  fi
+  if claude_preflight 2>/dev/null; then
+    ok "credentials for backend '${DK_CLAUDE_BACKEND:-subscription}' present in the environment"
+  else
+    warn "backend '${DK_CLAUDE_BACKEND:-subscription}' is not ready:"
+    claude_preflight 2>&1 | sed 's/^/    /' >&2 || true
+  fi
+  if docker image inspect "$IMAGE_TRIAGE" >/dev/null 2>&1; then
+    ok "Claude image ($IMAGE_TRIAGE)"
+  else
+    log "Claude image not built yet - it is built on first use, or: DK_TRIAGE=1 $0 init"
+  fi
 
   banner "Tool registry"
   local f ids="" dupes=0 count=0
@@ -1547,8 +2012,7 @@ cmd_selftest() {
   local scan_rc=$?
 
   local sdir
-  sdir="$(ls -1dt "$WS_DIR"/scans/scan-*/ 2>/dev/null | head -n1)"
-  sdir="${sdir%/}"
+  sdir="$(resolve_scan "$(target_slug "$target")")" || sdir=""
   [ -n "$sdir" ] || { selftest_teardown; die "the selftest scan left no results"; }
 
   banner "Asserting that every web tool contributed"
@@ -1569,7 +2033,7 @@ import json
 
 EXPECTED = ["zap", "nuclei", "nikto", "whatweb", "wafw00f", "nmap"]
 
-with open("/out/findings.json") as fh:
+with open("/out/findings/findings.json") as fh:
     doc = json.load(fh)
 
 by_tool = doc["summary"]["by_tool"]
@@ -1620,10 +2084,10 @@ PY
 
   echo ""
   if [ "$assert_rc" -eq 0 ]; then
-    ok "selftest passed (report: $REPORTS_DIR/$(basename "$sdir")/report.html)"
+    ok "selftest passed (report: $REPORTS_DIR/$(scan_id "$sdir")/report.html)"
     return 0
   fi
-  err "selftest FAILED - see $REPORTS_DIR/$(basename "$sdir")/report.html"
+  err "selftest FAILED - see $REPORTS_DIR/$(scan_id "$sdir")/report.html"
   [ "$scan_rc" -ne 0 ] && warn "the scan itself also exited $scan_rc"
   return 1
 }
@@ -1637,10 +2101,16 @@ Usage:
   $0 doctor                   check the host, the images and the tool registry
   $0 scan <IP|domain> [opts]  run a DAST scan (interactive scope + recon prompts)
   $0 recon <IP|domain> [opts] domain recon only (passive subdomain/asset discovery)
-  $0 pause  [scan-id]         pause a running scan (between tasks; Ctrl+C = immediate)
-  $0 resume [scan-id]         continue a paused scan
-  $0 status [scan-id]         show scan state (latest scan if id omitted)
-  $0 report [scan-id]         (re)generate the report set from the raw output
+  $0 pause  [run]         pause a running scan (between tasks; Ctrl+C = immediate)
+  $0 resume [run]         continue a paused scan
+  $0 status [run]         show scan state (latest scan if id omitted)
+  $0 report [run] [opts]  (re)generate the report set from the raw output
+                              (--severity list, --no-full-report)
+  $0 triage [run]         run the Claude triage on an existing scan: it reads
+                              report-full.html only and adds context, a verdict and
+                              a fix plan (report-triaged.html)
+  $0 review [run]         run Claude as a review tool on an existing scan: it
+                              reads the captured tool output and raises findings
   $0 list                     list all scans
   $0 tools                    list every tool in the registry and how it is planned
   $0 selftest [--keep]        scan a bundled weak target and assert every tool contributes
@@ -1663,6 +2133,14 @@ scan options:
   --network <name>          attach every tool container to this docker network
   --throttle                WAF-friendly profile: delay between tasks and per-
                             request, lower concurrency (see THROTTLE in config)
+  -s, --severity <list>     report only these severities (comma separated, or all);
+                            --fail-on still sees every finding
+  --no-full-report          skip report-full.html (the interactive report with each
+                            finding's captured evidence laid out)
+  --claude-review           Claude as a review tool over the captured tool output
+  --no-claude-review        skip it even if DK_CLAUDE_REVIEW=1
+  --triage                  finish with Claude triage of report-full.html and a fix plan
+  --no-triage               skip it even if DK_TRIAGE=1
   --debug                   print every docker command line
 
 Scope groups (each covered by several independent tools, correlated in the report):
@@ -1676,13 +2154,17 @@ Folder layout (everything lives here):
   tools/      one file per tool: its metadata and how it runs; plus wordlists
   templates/  Dockerfiles for the locally-built tool images
   report/     the aggregator - identical to sastkit's, so the two can be merged
+  triage/     the optional Claude roles (review, triage): Dockerfile + triage.py
   examples/   the deliberately weak target used by selftest
   tests/      everything that can be checked without docker
-  workspace/  scan state: task lists, raw tool output, pause flags
-  reports/    the report set + a copy of the raw output
+  reports/    one folder per target, one per run, as sastkit does:
+                reports/<target>/<UTC timestamp>/   recon + scan phases, one report set
+                reports/<target>/latest             -> the newest run
+              a run holds the HTML report set, findings/, raw/ and the task list/pause flag
   logs/       housekeeping logs
 
-Exit codes: 0 ok - 1 error - 2 the --fail-on gate tripped - 10 scan left paused.
+Exit codes: 0 ok - 1 error - 2 the --fail-on gate tripped - 4 a required Claude step
+failed - 10 scan left paused.
 EOF
 }
 
@@ -1704,6 +2186,8 @@ main() {
     resume)          cmd_resume "$@" ;;
     status)          cmd_status "$@" ;;
     report)          cmd_report "$@" ;;
+    triage)          cmd_triage "$@" ;;
+    review)          cmd_review "$@" ;;
     list)            cmd_list "$@" ;;
     clean)           cmd_clean "$@" ;;
     config)          cmd_config "$@" ;;

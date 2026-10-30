@@ -55,7 +55,37 @@ tool_run() {
     # --dry-run: apply the org policy but do not upload findings to the platform
     # (set SK_SEMGREP_UPLOAD=1 to upload).
     local -a ci_extra=(--dry-run)
-    [ "${SK_SEMGREP_UPLOAD:-0}" = "1" ] && ci_extra=()
+    if [ "${SK_SEMGREP_UPLOAD:-0}" = "1" ]; then
+      ci_extra=()
+      # Name the project. Left to itself `semgrep ci` files the scan under
+      # "local_scan/<dir>" (here always local_scan/src, the container mount
+      # point). Use the name of the local folder that was scanned, which is
+      # the clone's name and so the repository's, as the report folder does;
+      # SK_SEMGREP_REPO_PREFIX is put in front (e.g. "your-org/" or
+      # "your-org" - a slash is added if missing), matching the
+      # owner/repo names projects already have; SK_SEMGREP_REPO_NAME, when set,
+      # replaces the whole name and is used as given.
+      local rname="${SK_SEMGREP_REPO_NAME:-}" rurl rbranch rcommit
+      rurl="$(git -C "$SK_REPO" config --get remote.origin.url 2>/dev/null || true)"
+      if [ -z "$rname" ]; then
+        rname="$(basename "$SK_REPO")"
+        if [ -n "${SK_SEMGREP_REPO_PREFIX:-}" ]; then
+          rname="${SK_SEMGREP_REPO_PREFIX%/}/$rname"
+        fi
+      fi
+      rname="$(printf '%s' "$rname" | tr -c 'A-Za-z0-9._/-' '-')"
+      SK_ENV_ARGS="$SK_ENV_ARGS SEMGREP_REPO_NAME=$rname"
+      rbranch="$(git -C "$SK_REPO" rev-parse --abbrev-ref HEAD 2>/dev/null | tr -c 'A-Za-z0-9._/-' '-' || true)"
+      case "$rbranch" in ""|HEAD) : ;; *) SK_ENV_ARGS="$SK_ENV_ARGS SEMGREP_BRANCH=$rbranch" ;; esac
+      rcommit="$(git -C "$SK_REPO" rev-parse HEAD 2>/dev/null || true)"
+      [ -z "$rcommit" ] || SK_ENV_ARGS="$SK_ENV_ARGS SEMGREP_COMMIT=$rcommit"
+      [ -z "$rurl" ] || SK_ENV_ARGS="$SK_ENV_ARGS SEMGREP_REPO_URL=$(printf '%s' "$rurl" | sed -E 's#//[^@/]*@#//#')"
+      export SK_ENV_ARGS
+    fi
+    # Supply chain (93k rules) and secrets via the Pro engine need several GB and
+    # get OOM-killed on small hosts. Dependencies are covered by osv/grype/trivy
+    # and secrets by gitleaks/trufflehog, so run only the org's code rules.
+    [ "${SK_SEMGREP_PRO:-0}" = "1" ] || ci_extra+=(--code --oss-only)
     # `semgrep ci` insists on a git work tree. When the target is not one (e.g. the
     # bundled selftest sample), scan a throwaway copy in the container's tmpfs
     # that is committed once, so the read-only /src mount is never touched.
@@ -73,6 +103,7 @@ tool_run() {
         --sarif --output=/out/semgrep.sarif \
         --metrics=off --disable-version-check \
         --timeout 120 --max-target-bytes 2000000 \
+        --jobs "${SK_SEMGREP_JOBS:-1}" --max-memory "${SK_SEMGREP_MAX_MEMORY:-2500}" \
         --no-suppress-errors
     return
   fi
@@ -83,6 +114,7 @@ tool_run() {
       --sarif --output=/out/semgrep.sarif \
       --metrics=off --disable-version-check \
       --timeout 120 --max-target-bytes 2000000 \
+      --jobs "${SK_SEMGREP_JOBS:-1}" --max-memory "${SK_SEMGREP_MAX_MEMORY:-2500}" \
       --no-git-ignore \
       /src
 }

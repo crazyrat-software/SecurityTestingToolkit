@@ -50,17 +50,33 @@ assert_fails "but not for dns alone"              -- scope_selected probe "dns"
 # "webmail" must not match "web": the check is on whole groups, not substrings.
 assert_fails "a longer group name is not a match" -- scope_selected web "webmail"
 
-suite "new_scan_id"
-id="$(new_scan_id "WWW.Example.COM" scan)"
-case "$id" in
-  scan-www-example-com-*) _t_pass "the target is lowercased and sanitised" ;;
-  *) _t_fail "the target is lowercased and sanitised" "got: $id" ;;
-esac
-id="$(new_scan_id "../../etc/passwd" scan)"
-assert_not_contains "$id" "/" "a path in the target cannot escape the scan directory"
+suite "target_slug"
+id="$(target_slug "WWW.Example.COM")"
+assert_eq "www-example-com" "$id" "the target is lowercased and sanitised"
+id="$(target_slug "../../etc/passwd")"
+assert_not_contains "$id" "/" "a path in the target cannot escape the reports directory"
 assert_not_contains "$id" ".." "and neither can a parent reference"
-id="$(new_scan_id "$(printf 'a%.0s' $(seq 1 80))" scan)"
-assert_eq "32" "$(printf '%s' "$id" | cut -d- -f2 | wc -c | tr -d ' ' | awk '{print $1-1}')" \
-  "a very long target is truncated to 32 characters"
+id="$(target_slug "$(printf 'a%.0s' $(seq 1 80))")"
+assert_eq "32" "${#id}" "a very long target is truncated to 32 characters"
+
+suite "run directories"
+RT="$(mktemp -d)"; REPORTS_DIR="$RT"
+r1="$(new_run_dir "Example.com")"
+assert_eq "$RT/example-com" "$(dirname "$r1")" "a run lives under reports/<target>/"
+case "$(basename "$r1")" in
+  [0-9]*T*Z) _t_pass "named by its UTC timestamp" ;;
+  *) _t_fail "named by its UTC timestamp" "got: $(basename "$r1")" ;;
+esac
+assert_eq "$(basename "$r1")" "$(readlink "$RT/example-com/latest")" "latest points at the new run"
+init_scan_dir "$r1" example.com example.com example.com recon
+r2="$(new_run_dir "example.com")"
+init_scan_dir "$r2" example.com example.com example.com web
+assert_eq "$(basename "$r2")" "$(readlink "$RT/example-com/latest")" "latest moves to the newer run"
+assert_eq "$r2" "$(resolve_scan example.com)" "a bare target resolves to its latest run"
+assert_eq "$r1" "$(resolve_scan "example-com/$(basename "$r1")")" "target/timestamp resolves that run"
+assert_eq "$r1" "$(resolve_scan "$(scan_id "$r1")")" "so does the target-timestamp id"
+discard_run_dir "$r2"
+assert_eq "$(basename "$r1")" "$(readlink "$RT/example-com/latest")" "discarding a run repoints latest"
+rm -rf "$RT"
 
 finish
