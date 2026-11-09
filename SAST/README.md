@@ -186,11 +186,35 @@ the repository has since moved, the report falls back to the snippets the tools
 captured and says so.
 
 Two things to know before sharing it. It quotes your source code, so treat the
-file like the source. And credential values on any line a secrets tool flagged are
-masked (`[REDACTED]`) wherever they appear, including as context under an
-unrelated finding; `SK_REPORT_REDACT_SECRETS=0` turns that off. (The tools' own
-one-line evidence in `report.html` and `findings.json` is unchanged and is not
-masked by this.) `SK_REPORT_FULL=0` or `--no-full-report` skips the file.
+file like the source. And sensitive values are masked, not printed (see below).
+
+### Masking secrets and personal data
+
+Every report — `report.html`, `report-printable.html`, `report-full.html`,
+`report-triaged.html`, `summary.md`, `findings.json`, `sastkit.sarif` and
+`merged.sarif` — is passed through one masking step before it is written, so no
+format can print what another one hid. A masked value keeps a couple of
+characters at each end around a `[REDACTED]` marker:
+
+    JWT = "eyJhbGciOiJIUzI1NiIs…"   ->   JWT = "ey[REDACTED]5c"
+
+- `SK_REPORT_REVEAL_CHARS` (default `2`) sets how many characters stay visible per
+  side; `0` hides values completely. Never more than 1/10 of a value is shown per
+  side, so short values (passwords, a PESEL) are masked almost or entirely.
+- The formats are listed in `config/sensitive-data.toml`: JWT, cloud and VCS
+  tokens, passwords in URLs and `password = …` assignments, PESEL and NIP
+  (checksum-validated), IBAN, payment cards (Luhn), US SSN. Copy a `[[rule]]`
+  block to add your own, set `enabled = false` to drop one; the file explains each
+  field. An invalid rule stops the run instead of masking less than you expect.
+  `SK_SENSITIVE_RULES` points at another file.
+- The rules are applied to every string of every finding and to **every** code line
+  quoted in a report, not only to lines a secrets tool flagged. On flagged lines
+  anything value-shaped is masked too, and PEM private-key bodies always are.
+- `SK_REPORT_REDACT_SECRETS=0` / `--no-redact` turns all of it off.
+
+`raw/` is the tools' own output, kept as an evidence trail, and is **not** masked;
+keep it out of anything you share (`SK_KEEP_RAW=0` deletes it). `SK_REPORT_FULL=0`
+or `--no-full-report` skips the code report.
 
 ### Two editions of the same report
 

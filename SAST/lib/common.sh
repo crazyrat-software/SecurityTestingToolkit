@@ -590,6 +590,20 @@ sk_aggregate() {
   fi
   [ "${SK_REPORT_FULL:-1}" = "1" ] || args+=(--no-full-report)
   [ "${SK_REPORT_REDACT_SECRETS:-1}" = "1" ] || args+=(--no-redact)
+  case "${SK_REPORT_REVEAL_CHARS:-2}" in
+    ''|*[!0-9]*) die "SK_REPORT_REVEAL_CHARS must be a whole number (0 hides masked values completely)" ;;
+  esac
+  args+=(--reveal-chars "${SK_REPORT_REVEAL_CHARS:-2}")
+  # The sensitive-data rules (PESEL, JWT, card numbers, ...). A relative path
+  # resolves against the installation, like SK_REPORTS_DIR. Empty switches the
+  # rule file off; the built-in credential masking still applies.
+  local rules="${SK_SENSITIVE_RULES-config/sensitive-data.toml}"
+  if [ -n "$rules" ]; then
+    case "$rules" in /*) ;; *) rules="$SK_ROOT/$rules" ;; esac
+    [ -f "$rules" ] || die "SK_SENSITIVE_RULES: no such file: $rules"
+    mounts+=(-v "$rules:/etc/kit/sensitive-data.toml:ro")
+    args+=(--sensitive-rules /etc/kit/sensitive-data.toml)
+  fi
   # A run that has been through Claude keeps what it added whenever its reports
   # are rewritten: the review tool's findings, and triage's annotations.
   [ -f "$run/findings/claude-review.json" ] && args+=(--claude-review /out/findings/claude-review.json)

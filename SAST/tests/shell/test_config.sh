@@ -141,14 +141,14 @@ suite "one central config file"
 
 assert_ok "config/sastkit.conf exists" -- test -f "$SK_ROOT/config/sastkit.conf"
 assert_fails "there is no second hand-edited config file" -- test -e "$SK_ROOT/config/images.tags"
-extra="$(ls "$SK_ROOT/config" | grep -v -e '^sastkit.conf$' -e '^images.lock$' || true)"
-assert_eq "" "$extra" "config/ holds nothing but sastkit.conf (and the generated images.lock)"
+extra="$(ls "$SK_ROOT/config" | grep -v -e '^sastkit.conf$' -e '^images.lock$' -e '^sensitive-data.toml$' || true)"
+assert_eq "" "$extra" "config/ holds nothing but sastkit.conf, the sensitive-data rules (and the generated images.lock)"
 
 # Every SK_ setting the code reads with a default has to be documented, with its
 # value, in the one file — otherwise it is a hidden knob.
 for key in SK_REPORTS_DIR SK_TIMESTAMP_FORMAT SK_REPORT_SEVERITIES SK_REPORT_FULL \
            SK_REPORT_CONTEXT_LINES SK_REPORT_MAX_SNIPPET_LINES SK_REPORT_REDACT_SECRETS \
-           SK_SEMGREP_RULES SK_TRIVY_SCANNERS SK_TRUFFLEHOG_VERIFY SK_PIDS_LIMIT; do
+           SK_REPORT_REVEAL_CHARS SK_SENSITIVE_RULES SK_SEMGREP_RULES SK_TRIVY_SCANNERS SK_TRUFFLEHOG_VERIFY SK_PIDS_LIMIT; do
   assert_ok "$key is set in config/sastkit.conf" -- grep -q "^$key=" "$SK_ROOT/config/sastkit.conf"
 done
 

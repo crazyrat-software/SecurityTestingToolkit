@@ -1,0 +1,151 @@
+# Sensitive-data rules — what the reports must never print in full.
+#
+# Every report (report.html, report-printable.html, report-full.html,
+# report-triaged.html, summary.md, findings.json, sastkit.sarif, merged.sarif) is
+# passed through these rules. Wherever a rule matches — in a finding's text, in the
+# code lines quoted under it, in captured evidence — the matched value is replaced
+# by a *partial* mask: a few characters from each end around the marker
+#
+#     eyJhbGciOiJIUzI1NiJ9.eyJzdWIi...   ->   ey[REDACTED]Q4
+#
+# so a reader can still tell two values apart and find the right one in the source,
+# but cannot reconstruct it. How many characters stay visible is set by
+# SK_REPORT_REVEAL_CHARS in sastkit.conf (default 2, 0 = show nothing). However
+# large that is, never more than 1/10 of the value is shown on each side, so short
+# values (a PESEL, a password) are masked almost or entirely.
+#
+# To add a format, copy a [[rule]] block and edit it. To drop one, delete it or set
+# `enabled = false`. The file is read at the start of every report run; an invalid
+# regex or an unknown validator stops the run with a message rather than quietly
+# masking less than you think. `sastkit scan` and `sastkit report` both use it.
+#
+# Fields
+#   id           short unique name (shown in warnings)
+#   description  free text
+#   pattern      Python regular expression. Use TOML literal strings ('...') so
+#                backslashes need no doubling.
+#   group        optional: name of the capture group to mask, e.g. (?P<v>...).
+#                Without it the whole match is masked. Use it to keep the key
+#                readable and mask only the value (`password = [masked]`).
+#   validator    optional: a check run on the matched value; if it fails the text
+#                is left alone. Cuts false positives on look-alike numbers.
+#                  pesel   Polish national ID, checksum weights 1,3,7,9
+#                  nip     Polish tax number, checksum weights 6,5,7,2,3,4,5,6,7
+#                  luhn    payment card numbers (13-19 digits)
+#                  iban    ISO 13616 mod-97 (includes Polish PLkk... accounts)
+#   reveal       optional: characters kept visible per side for this rule only,
+#                overriding SK_REPORT_REVEAL_CHARS. 0 hides the whole value.
+#   flags        optional: "i" for case-insensitive
+#   enabled      optional, default true
+#
+# Also always on, and not configurable here: the bodies of PEM private-key blocks
+# are masked line by line, and the values of Authorization, Cookie, Set-Cookie,
+# X-API-Key and similar HTTP headers are masked in captured evidence.
+#
+# Note: these rules only mask. They do not add findings. Finding hard-coded
+# personal data is the job of the scanners (and of SK_CLAUDE_CHECKS="pesel ...").
+
+# ---------------------------------------------------------------------------
+# Personal data
+# ---------------------------------------------------------------------------
+
+[[rule]]
+id = "pesel"
+description = "Polish national identification number (PESEL), 11 digits with checksum"
+pattern = '(?<![\d-])\d{11}(?![\d-])'
+validator = "pesel"
+reveal = 1
+
+[[rule]]
+id = "nip"
+description = "Polish tax identification number (NIP), 10 digits, optional dashes"
+pattern = '(?<![\d-])(?:\d{10}|\d{3}-\d{3}-\d{2}-\d{2}|\d{3}-\d{2}-\d{2}-\d{3})(?![\d-])'
+validator = "nip"
+reveal = 1
+
+[[rule]]
+id = "us-ssn"
+description = "US Social Security number NNN-NN-NNNN"
+pattern = '(?<![\d-])(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?![\d-])'
+reveal = 0
+
+[[rule]]
+id = "payment-card"
+description = "Payment card number (13-19 digits, spaces or dashes allowed), Luhn-checked"
+pattern = '(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])'
+validator = "luhn"
+
+[[rule]]
+id = "iban"
+description = "IBAN, including Polish PL + 26 digits, mod-97 checked"
+pattern = '\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b'
+validator = "iban"
+
+[[rule]]
+id = "email"
+description = "E-mail addresses. Off by default: reports legitimately name authors and owners"
+pattern = '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+enabled = false
+
+# ---------------------------------------------------------------------------
+# Credentials
+# ---------------------------------------------------------------------------
+
+[[rule]]
+id = "jwt"
+description = "JSON Web Token"
+pattern = '\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*'
+
+[[rule]]
+id = "aws-access-key-id"
+description = "AWS access key id"
+pattern = '\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA)[A-Z0-9]{16}\b'
+
+[[rule]]
+id = "github-token"
+description = "GitHub personal, OAuth, app and fine-grained tokens"
+pattern = '\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})\b'
+
+[[rule]]
+id = "slack-token"
+description = "Slack tokens"
+pattern = '\bxox[abprs]-[A-Za-z0-9-]{10,}'
+
+[[rule]]
+id = "google-api-key"
+description = "Google API key"
+pattern = '\bAIza[0-9A-Za-z_-]{35}\b'
+
+[[rule]]
+id = "stripe-key"
+description = "Stripe secret and restricted keys"
+pattern = '\b[sr]k_(?:live|test)_[0-9A-Za-z]{16,}\b'
+
+[[rule]]
+id = "url-credentials"
+description = "Password inside a URL: scheme://user:PASSWORD@host"
+pattern = '''[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@"']+:(?P<v>[^\s/@"']+)@'''
+group = "v"
+
+[[rule]]
+id = "credential-assignment"
+description = "A value assigned to a name that says it is a secret: password = ..., api_key: ..."
+pattern = '''\b[\w.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key)[\w.-]*["']?\s*[:=]\s*["']?(?P<v>[^\s"',;()\[\]{}]{8,})'''
+group = "v"
+flags = "i"
+
+# ---------------------------------------------------------------------------
+# Your own formats — example, copy and edit:
+#
+# [[rule]]
+# id = "polish-id-card"
+# description = "Dowód osobisty: three letters and six digits"
+# pattern = '\b[A-Z]{3}\s?\d{6}\b'
+# reveal = 0
+#
+# [[rule]]
+# id = "customer-account"
+# description = "Internal customer id, keep the key and mask the number"
+# pattern = 'customer_id\s*[:=]\s*(?P<v>\d{8,})'
+# group = "v"
+# ---------------------------------------------------------------------------

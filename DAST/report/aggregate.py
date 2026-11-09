@@ -4086,21 +4086,303 @@ def filter_notice(summary):
 
 _MAX_SOURCE_BYTES = 2_000_000
 
+# ---------------------------------------------------------------------------
+# masking sensitive data
+# ---------------------------------------------------------------------------
+# A report that prints every leaked secret in clear text is itself a leak. Nothing
+# sensitive is shown in full anywhere a report is written: a value that matches a
+# rule keeps a few characters at each end around the marker, enough to recognise it
+# and find it in the source, too little to reconstruct it:
+#
+#     eyJhbGciOiJIUzI1NiJ9...   ->   ey[REDACTED]Q4
+#
+# Three layers, from most to least specific:
+#   * rules      config/sensitive-data.toml — formats such as PESEL, JWT, card
+#                numbers; read from --sensitive-rules, editable by the operator.
+#                Applied to every string of every finding and to every code line.
+#   * headers    Authorization / Cookie / API-key style HTTP headers.
+#   * flagged    on a line a secrets tool flagged, whatever looks like a value
+#                after `=`/`:` or between quotes, and the body of PEM key blocks.
+# Masking is applied to the finding records themselves before any report is
+# written, so no output format can print what another one hid.
+
+REDACTED = "[REDACTED]"
+DEFAULT_REVEAL = 2
+
+
+def mask_value(value, reveal=DEFAULT_REVEAL):
+    """`value` with all but `reveal` characters at each end replaced by the marker.
+
+    Never shows more than 1/10 of the value per side, so a short value is masked
+    entirely: 2 visible characters on each side needs at least 20 characters.
+    """
+    v = str(value)
+    k = min(max(0, int(reveal)), len(v) // 10)
+    return REDACTED if k < 1 else v[:k] + REDACTED + v[-k:]
+
+
+def _digits(text):
+    return [int(c) for c in str(text) if c.isdigit()]
+
+
+def _v_pesel(text):
+    d = _digits(text)
+    if len(d) != 11:
+        return False
+    w = (1, 3, 7, 9, 1, 3, 7, 9, 1, 3)
+    return (10 - sum(a * b for a, b in zip(d, w)) % 10) % 10 == d[10]
+
+
+def _v_nip(text):
+    d = _digits(text)
+    if len(d) != 10:
+        return False
+    c = sum(a * b for a, b in zip(d, (6, 5, 7, 2, 3, 4, 5, 6, 7))) % 11
+    return c != 10 and c == d[9]
+
+
+def _v_luhn(text):
+    d = _digits(text)
+    if not 13 <= len(d) <= 19:
+        return False
+    total = 0
+    for i, n in enumerate(reversed(d)):
+        if i % 2:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+    return total % 10 == 0
+
+
+def _v_iban(text):
+    s = re.sub(r"\s", "", str(text)).upper()
+    if not 15 <= len(s) <= 34 or not s.isalnum():
+        return False
+    return int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1
+
+
+VALIDATORS = {"pesel": _v_pesel, "nip": _v_nip, "luhn": _v_luhn, "iban": _v_iban}
+
 # What passes for a credential on a line that has already been flagged as holding
 # one: the value after `=` or `:`, a quoted string, or a long token that mixes
 # letters and digits. Keys and surrounding syntax stay readable.
-_SECRET_PATTERNS = [
+_FLAGGED_PATTERNS = [
     re.compile(r"""(?P<pre>[=:]\s*["']?)(?P<v>[^\s"',;]{6,})"""),
     re.compile(r"""(?P<pre>["'])(?P<v>[^"'\s]{8,})(?=["'])"""),
     re.compile(r"""(?P<pre>)(?P<v>\b(?=[A-Za-z_\-]*\d)(?=[A-Za-z\d_\-]*[A-Za-z])"""
                r"""[A-Za-z\d_\-+/]{16,}\b)"""),
 ]
 
+# A captured HTTP exchange carries credentials as readily as source does: session
+# cookies, bearer tokens, API keys. Masked by header name wherever the header
+# appears (a response, a request, a `curl -H` in a reproduction command).
+_SENSITIVE_HEADER = re.compile(
+    r"""(?P<pre>\b(?:set-cookie|cookie|authorization|proxy-authorization|x-api-key|"""
+    r"""x-auth-token|x-csrf-token|x-xsrf-token)\s*:\s*)(?P<v>[^\r\n'"]+)""", re.I)
+
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+
+
+class Rule:
+    def __init__(self, rid, pattern, group=None, validator=None, reveal=None, flags=""):
+        self.id = rid
+        self.group = group
+        self.validator = VALIDATORS[validator] if validator else None
+        self.reveal = reveal
+        bits = re.I if "i" in (flags or "") else 0
+        self.rx = re.compile(pattern, bits)
+        if group and group not in self.rx.groupindex:
+            raise ValueError(f"rule {rid!r}: pattern has no group named {group!r}")
+
+
+def load_rules(path):
+    """Rules from a TOML file. Raises ValueError on anything wrong with it.
+
+    A broken rule must stop the run: skipping it would quietly mask less than the
+    operator believes, and for a masking rule that is the dangerous direction.
+    """
+    import tomllib
+    try:
+        with open(path, "rb") as fh:
+            doc = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ValueError(f"cannot read sensitive-data rules {path}: {exc}") from exc
+    rules, seen = [], set()
+    for i, raw in enumerate(doc.get("rule", []) or [], 1):
+        rid = str(raw.get("id") or f"#{i}")
+        if rid in seen:
+            raise ValueError(f"{path}: duplicate rule id {rid!r}")
+        seen.add(rid)
+        if not raw.get("enabled", True):
+            continue
+        if not raw.get("pattern"):
+            raise ValueError(f"{path}: rule {rid!r} has no pattern")
+        validator = raw.get("validator") or None
+        if validator and validator not in VALIDATORS:
+            raise ValueError(f"{path}: rule {rid!r}: unknown validator {validator!r} "
+                             f"(known: {', '.join(sorted(VALIDATORS))})")
+        reveal = raw.get("reveal")
+        if reveal is not None and (not isinstance(reveal, int) or reveal < 0):
+            raise ValueError(f"{path}: rule {rid!r}: reveal must be a whole number >= 0")
+        try:
+            rules.append(Rule(rid, raw["pattern"], raw.get("group"), validator, reveal,
+                              raw.get("flags", "")))
+        except re.error as exc:
+            raise ValueError(f"{path}: rule {rid!r}: bad regular expression: {exc}") from exc
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+    return rules
+
+
+class Masker:
+    def __init__(self, rules=(), reveal=DEFAULT_REVEAL):
+        self.rules = list(rules)
+        self.reveal = reveal
+
+    def _hide(self, value, reveal=None):
+        return mask_value(value, self.reveal if reveal is None else reveal)
+
+    def _apply_rule(self, rule, text):
+        def sub(m):
+            whole = m.group(0)
+            if REDACTED in whole:
+                return whole
+            if rule.group and m.group(rule.group) is not None:
+                a, b = m.span(rule.group)
+                a, b = a - m.start(), b - m.start()
+            else:
+                a, b = 0, len(whole)
+            value = whole[a:b]
+            if REDACTED in value or (rule.validator and not rule.validator(value)):
+                return whole
+            return whole[:a] + self._hide(value, rule.reveal) + whole[b:]
+        return rule.rx.sub(sub, text)
+
+    def mask_text(self, text):
+        """Rules and sensitive headers: safe to run over any text, flagged or not."""
+        if not text:
+            return text
+        text = _SENSITIVE_HEADER.sub(
+            lambda m: m.group("pre") + self._hide(m.group("v").strip())
+            if REDACTED not in m.group("v") else m.group(0), text)
+        for rule in self.rules:
+            text = self._apply_rule(rule, text)
+        return text
+
+    def mask_line(self, line):
+        """A line known to hold a credential: the rules, then anything value-shaped."""
+        line = self.mask_text(line)
+        for pat in _FLAGGED_PATTERNS:
+            line = pat.sub(
+                lambda m: m.group(0) if REDACTED in m.group("v")
+                else m.group("pre") + self._hide(m.group("v")), line)
+        return line
+
+    def mask_headers(self, line):
+        return _SENSITIVE_HEADER.sub(
+            lambda m: m.group(0) if REDACTED in m.group("v")
+            else m.group("pre") + self._hide(m.group("v").strip()), line)
+
+
+# Rules come from config/sensitive-data.toml via --sensitive-rules. Without it the
+# built-in floor (headers, flagged-line values, PEM bodies) still applies.
+MASKER = Masker()
+
+
+def set_masker(masker):
+    global MASKER
+    MASKER = masker
+
 
 def redact_line(line):
-    for pat in _SECRET_PATTERNS:
-        line = pat.sub(lambda m: m.group("pre") + "[REDACTED]", line)
-    return line
+    return MASKER.mask_line(line)
+
+
+def pem_body_lines(src):
+    """Indexes (0-based) of the lines inside a PEM private-key block."""
+    inside, out = False, set()
+    for i, text in enumerate(src):
+        if inside:
+            if _PEM_END.search(text):
+                inside = False
+            else:
+                out.add(i)
+        elif _PEM_BEGIN.search(text) and not _PEM_END.search(text):
+            inside = True
+    return out
+
+
+def _mask_pem_line(text):
+    stripped = text.strip()
+    if not stripped:
+        return text
+    indent = text[:len(text) - len(text.lstrip())]
+    return indent + MASKER._hide(stripped)
+
+
+# Fields of a finding that can carry sensitive text, and the ones that are
+# identifiers and are left alone.
+_TEXT_KEYS = ("title", "description", "fix", "remediation", "request", "response",
+              "repro", "url", "snippet", "evidence", "extra", "triage")
+
+
+def _walk(obj, fn):
+    if isinstance(obj, str):
+        return fn(obj)
+    if isinstance(obj, list):
+        return [_walk(x, fn) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _walk(v, fn) for k, v in obj.items()}
+    return obj
+
+
+def sanitize_findings(results, masker=None):
+    """Mask every finding in place, and return how many fields changed.
+
+    Secrets findings (and CWE-798 ones) get the stronger line treatment on the
+    free text that quotes code: the tool's `snippet` and its evidence. Everything
+    else gets the rules. Idempotent, so it is safe to run again after Claude has
+    added text to a finding.
+    """
+    m = masker or MASKER
+    changed = 0
+    for r in results:
+        secret = r.get("category") == "secrets" or "CWE-798" in (r.get("cwe") or [])
+        for key in _TEXT_KEYS:
+            if key not in r or not r[key]:
+                continue
+            fn = m.mask_line if (secret and key in ("snippet", "evidence")) else m.mask_text
+            before = r[key]
+            r[key] = _walk(before, fn)
+            changed += r[key] != before
+    return changed
+
+
+def sanitize_sarif_runs(runs, masker=None):
+    """Mask the tools' own SARIF (merged.sarif), which quotes matched code verbatim."""
+    m = masker or MASKER
+    out = []
+    for run in runs:
+        driver = ((run.get("tool") or {}).get("driver") or {})
+        name = str(driver.get("name") or "").lower()
+        secrets_tool = CATEGORY_OF_TOOL.get(name) == "secrets"
+        run = copy.deepcopy(run)
+        for res in run.get("results", []) or []:
+            for loc in res.get("locations", []) or []:
+                reg = (loc.get("physicalLocation") or {}).get("region") or {}
+                for node in (reg.get("snippet"), reg.get("contextRegion", {}).get("snippet")
+                             if isinstance(reg.get("contextRegion"), dict) else None):
+                    if isinstance(node, dict) and isinstance(node.get("text"), str):
+                        node["text"] = (m.mask_line if secrets_tool else m.mask_text)(node["text"])
+            msg = res.get("message")
+            if isinstance(msg, dict):
+                res["message"] = _walk(msg, m.mask_text)
+            if "properties" in res:
+                res["properties"] = _walk(res["properties"], m.mask_text)
+        out.append(run)
+    return out
 
 
 class SourceTree:
@@ -4198,10 +4480,18 @@ def build_snippet(r, tree, context, max_lines, redact, secret_lines=frozenset())
         first, last = max(1, start - context), min(len(src), end + context)
         own = r.get("category") == "secrets" or "CWE-798" in (r.get("cwe") or [])
         rows, masked = [], False
+        pem = pem_body_lines(src) if redact else set()
         for n in range(first, last + 1):
             text = src[n - 1]
-            if redact and (own or (path, n) in secret_lines):
-                text, masked = redact_line(text), True
+            if redact:
+                if n - 1 in pem:
+                    out = _mask_pem_line(text)
+                elif own or (path, n) in secret_lines:
+                    out = MASKER.mask_line(text)
+                else:
+                    out = MASKER.mask_text(text)      # the rules, on every line shown
+                masked = masked or out != text
+                text = out
             rows.append((n, text, start <= n <= end))
         if masked:
             notes.append("credential values masked")
@@ -4213,7 +4503,9 @@ def build_snippet(r, tree, context, max_lines, redact, secret_lines=frozenset())
     captured = (r.get("snippet") or "").strip("\n")
     if not captured:
         return None
-    rows = [((start + i) if start else 0, text, True)
+    own_secret = r.get("category") == "secrets" or "CWE-798" in (r.get("cwe") or [])
+    mask = MASKER.mask_line if own_secret else MASKER.mask_text
+    rows = [((start + i) if start else 0, mask(text) if redact else text, True)
             for i, text in enumerate(captured.splitlines()[:max_lines])]
     return {"path": path, "first": start, "lines": rows,
             "note": "captured by the tool; the source tree was not available",
@@ -4239,20 +4531,8 @@ def render_snippet(snip):
             f'<pre class="code">{"".join(out)}</pre>{note}</div>')
 
 
-# A captured HTTP exchange carries credentials as readily as source does: session
-# cookies, bearer tokens, API keys. They are masked in the full edition unless the
-# operator asks otherwise, by header name wherever the header appears (a response, a
-# request, a `curl -H` in a reproduction command).
-_SENSITIVE_HEADER = re.compile(
-    r"""(?P<pre>\b(?:set-cookie|cookie|authorization|proxy-authorization|x-api-key|"""
-    r"""x-auth-token|x-csrf-token|x-xsrf-token)\s*:\s*)(?P<v>[^\r\n'"]+)""", re.I)
-
-
 def redact_evidence_line(line):
-    def mask(m):
-        v = m.group("v").strip()
-        return m.group("pre") + (v[:4] + "…" if len(v) > 12 else "") + "[REDACTED]"
-    return _SENSITIVE_HEADER.sub(mask, line)
+    return MASKER.mask_headers(line)
 
 
 def build_evidence_snippet(r, max_lines, redact):
@@ -4282,9 +4562,7 @@ def build_evidence_snippet(r, max_lines, redact):
         for n, text in enumerate(lines, 1):
             text = text[:600]
             if redact:
-                out = redact_evidence_line(text)
-                if secret:
-                    out = redact_line(out)
+                out = MASKER.mask_line(text) if secret else MASKER.mask_text(text)
                 masked = masked or out != text
                 text = out
             rows.append((n, text, bool(hit_test and hit_test(text))))
@@ -4599,11 +4877,28 @@ def main():
     ap.add_argument("--no-redact", action="store_true",
                     help="show credentials in the code of secrets findings, and "
                          "cookies/tokens in the evidence of a dynamic scan")
+    ap.add_argument("--sensitive-rules", default="",
+                    help="TOML file of sensitive-data formats to mask (PESEL, JWT, cards, "
+                         "...); see config/sensitive-data.toml")
+    ap.add_argument("--reveal-chars", type=int, default=DEFAULT_REVEAL,
+                    help="characters left visible at each end of a masked value "
+                         "(0 hides it all; never more than 1/10 of the value per side)")
     args = ap.parse_args()
     try:
         reported = parse_severities(args.severities)
     except ValueError as exc:
         ap.error(str(exc))
+
+    rules = []
+    if args.sensitive_rules:
+        try:
+            rules = load_rules(args.sensitive_rules)
+        except ValueError as exc:
+            print(f"  ! {exc}", file=sys.stderr)
+            return 1          # never report with less masking than was asked for
+        print(f"  masking: {len(rules)} sensitive-data rules, "
+              f"{max(0, args.reveal_chars)} characters visible per side", file=sys.stderr)
+    set_masker(Masker(rules, max(0, args.reveal_chars)))
 
     raw = os.path.join(args.results, "raw")
     if not os.path.isdir(raw):
@@ -4680,6 +4975,10 @@ def main():
         tool_status = [t for t in tool_status if t.get("tool") != CLAUDE] \
             + [claude_status(CLAUDE, review.get("meta", {}), added)]
         print(f"  claude review: {added} findings of its own", file=sys.stderr)
+    if not args.no_redact:
+        n = sanitize_findings(results)
+        if n:
+            print(f"  masked sensitive values in {n} finding fields", file=sys.stderr)
     tri_summary = claude_summary(results, review, None) if review is not None else None
     # Triage annotates a copy: report.html, report-printable.html and report-full.html
     # stay exactly what the tools (and the review tool) reported, so report-full.html
@@ -4689,6 +4988,8 @@ def main():
     if tri is not None:
         triaged = copy.deepcopy(results)
         annotated = apply_triage(triaged, tri)
+        if not args.no_redact:
+            sanitize_findings(triaged)      # the model's own text may quote a value
         assert len(triaged) == len(results)   # triage annotates; it never removes
         print(f"  claude triage: {annotated} findings annotated", file=sys.stderr)
 
@@ -4750,6 +5051,8 @@ def main():
               encoding="utf-8") as fh:
         json.dump(build_sarif(results, meta), fh, indent=1)
     if sarif_runs:
+        if not args.no_redact:
+            sarif_runs = sanitize_sarif_runs(sarif_runs)
         with open(os.path.join(fdir, "merged.sarif"), "w", encoding="utf-8") as fh:
             json.dump({"$schema": "https://json.schemastore.org/sarif-2.1.0.json",
                        "version": "2.1.0", "runs": sarif_runs}, fh, indent=1)
