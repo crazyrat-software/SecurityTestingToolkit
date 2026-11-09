@@ -1,5 +1,6 @@
 # Scan results — one directory per scanned repository
-reports/
+SAST/reports/
+DAST/reports/
 logs/
 workspace/
 
