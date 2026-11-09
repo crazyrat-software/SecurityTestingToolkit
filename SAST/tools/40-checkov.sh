@@ -25,6 +25,12 @@ tool_run() {
   SK_ENTRYPOINT=checkov
   export SK_ENTRYPOINT
 
+  # numpy (a checkov dependency) probes CPU features at import and dies with
+  # SIGILL (exit 132) on arm64 cores that advertise SME, with no output at all.
+  # Pinning OpenBLAS to baseline ARMv8 avoids it and is harmless elsewhere.
+  SK_ENV_ARGS="OPENBLAS_CORETYPE=ARMV8"
+  export SK_ENV_ARGS
+
   # Checkov always prints its banner and CLI summary to stdout, so redirecting
   # stdout does not yield clean SARIF. Write to a file inside /out instead —
   # `--output-file-path console` is read as a *directory* named "console", which
@@ -35,6 +41,12 @@ tool_run() {
       --soft-fail --compact --quiet $off $skips \
     > "$SK_RAW/.checkov.stdout" 2>"$SK_RAW/.checkov.stderr"
   local rc=$?
+
+  # Surface what checkov said in the tool log (raw/.checkov.log); before, it was
+  # captured into side files nobody reads, so a crash left an empty log.
+  [ -s "$SK_RAW/.checkov.stderr" ] && cat "$SK_RAW/.checkov.stderr"
+  [ -s "$SK_RAW/.checkov.stdout" ] && cat "$SK_RAW/.checkov.stdout"
+  [ "$rc" -eq 132 ] && echo "checkov crashed with SIGILL (illegal instruction): the image's native libraries do not support this CPU"
 
   # Checkov names it results_sarif.sarif; the aggregator keys parsers off the stem.
   if [ -f "$SK_RAW/results_sarif.sarif" ]; then
