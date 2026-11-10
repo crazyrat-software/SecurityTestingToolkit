@@ -78,6 +78,8 @@ ${C_BOLD}SCAN OPTIONS${C_RESET}
       --no-full-report   Skip report-full.html (the interactive report with code snippets)
       --offline          No container gets network; use cached databases only
       --all-tools        Run every tool regardless of detected stack
+      --semgrep-scan-all        Semgrep scans every file, ignoring .gitignore/.semgrepignore
+      --semgrep-respect-ignore  Semgrep honours .gitignore/.semgrepignore
       --timeout <sec>    Per-tool wall-clock limit (default $SK_TOOL_TIMEOUT)
       --platform <p>     Force a platform, e.g. linux/amd64
       --no-report        Leave raw output only, skip aggregation
@@ -539,7 +541,7 @@ cmd_scan() {
   # an explicit flag always outranks both the global and the repo-local config.
   local cli_parallel="" cli_failon="" cli_minconf="" cli_timeout="" \
         cli_platform="" cli_offline="" cli_autodetect="" cli_severity="" \
-        cli_full="" cli_triage="" cli_review=""
+        cli_full="" cli_triage="" cli_review="" cli_sgall=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -554,6 +556,8 @@ cmd_scan() {
       --platform)           cli_platform="$2"; shift 2 ;;
       --offline)            cli_offline=1; shift ;;
       --all-tools)          cli_autodetect=0; shift ;;
+      --semgrep-scan-all)   cli_sgall=1; shift ;;
+      --semgrep-respect-ignore) cli_sgall=0; shift ;;
       --no-report)          no_report=1; shift ;;
       --claude-review)      cli_review=1; shift ;;
       --no-claude-review)   cli_review=0; shift ;;
@@ -578,6 +582,7 @@ cmd_scan() {
   [ -n "$cli_platform" ]   && SK_PLATFORM="$cli_platform"
   [ -n "$cli_offline" ]    && SK_OFFLINE="$cli_offline"
   [ -n "$cli_autodetect" ] && SK_AUTODETECT="$cli_autodetect"
+  [ -n "$cli_sgall" ]      && SK_SEMGREP_SCAN_ALL="$cli_sgall"
   [ -n "$cli_severity" ]   && SK_REPORT_SEVERITIES="$cli_severity"
   [ -n "$cli_full" ]       && SK_REPORT_FULL="$cli_full"
   # Triage reads report-full.html and nothing else, so it needs it.
@@ -592,7 +597,7 @@ cmd_scan() {
 
   export SK_PARALLEL SK_TOOL_TIMEOUT SK_PLATFORM SK_OFFLINE SK_AUTODETECT \
          SK_MEMORY SK_CPUS SK_PIDS_LIMIT SK_TMPFS_SIZE SK_EXCLUDES SK_DEBUG \
-         SK_SEMGREP_RULES SK_SEMGREP_LANG_RULES SK_SEMGREP_UPLOAD SK_SEMGREP_REPO_NAME SK_SEMGREP_REPO_PREFIX \
+         SK_SEMGREP_RULES SK_SEMGREP_LANG_RULES SK_SEMGREP_UPLOAD SK_SEMGREP_SCAN_ALL SK_SEMGREP_REPO_NAME SK_SEMGREP_REPO_PREFIX \
          SK_TRIVY_SCANNERS SK_TRUFFLEHOG_VERIFY
   sk_require_docker
 

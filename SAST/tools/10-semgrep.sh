@@ -49,6 +49,30 @@ tool_run() {
   local d
   for d in $SK_EXCLUDES; do excl+=(--exclude="$d"); done
 
+  # Scan every file: do not apply .gitignore or .semgrepignore (SK_EXCLUDES still
+  # applies). Off (0) leaves semgrep's own ignore handling in place.
+  local -a ignore_args=()
+  if [ "${SK_SEMGREP_SCAN_ALL:-1}" = "1" ]; then
+    ignore_args=(--no-git-ignore --x-ignore-semgrepignore-files)
+    [ "$use_ci" != "1" ] || warn "semgrep: SK_SEMGREP_SCAN_ALL=1 does not apply to 'semgrep ci' (it scans only git-tracked files)"
+  fi
+
+  # `semgrep ci` with the Pro engine (SK_SEMGREP_PRO=1) does not apply
+  # .semgrepignore to the files it scans, so SAST/examples, tests/ etc. were still
+  # reported. --exclude is honoured by every engine, so hand the repo's
+  # .semgrepignore patterns to it explicitly. Negations (!) have no --exclude
+  # equivalent and are skipped.
+  if [ "$use_ci" = "1" ] && [ "${SK_SEMGREP_SCAN_ALL:-1}" != "1" ] && [ -f "$SK_REPO/.semgrepignore" ]; then
+    local line
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%$'\r'}"
+      line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+      case "$line" in ""|"#"*|"!"*|":include "*) continue ;; esac
+      line="${line#/}"
+      excl+=(--exclude="$line")
+    done < "$SK_REPO/.semgrepignore"
+  fi
+
   if [ "$use_ci" = "1" ]; then
     # /src is read-only and owned by another user; git refuses it without the
     # safe.directory setting (HOME=/tmp, so it lands in the container's tmpfs).
@@ -115,6 +139,6 @@ tool_run() {
       --metrics=off --disable-version-check \
       --timeout 120 --max-target-bytes 2000000 \
       --jobs "${SK_SEMGREP_JOBS:-1}" --max-memory "${SK_SEMGREP_MAX_MEMORY:-2500}" \
-      --no-git-ignore \
+      "${ignore_args[@]}" \
       /src
 }

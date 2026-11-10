@@ -96,6 +96,7 @@ sastkit scan . --min-confidence 45             # hide low-confidence single-sour
 sastkit scan . --severity critical,high        # report only these severities
 sastkit scan . --offline                       # no network; use cached databases
 sastkit scan . --all-tools                     # ignore stack detection
+sastkit scan . --semgrep-respect-ignore        # semgrep honours .gitignore/.semgrepignore (default: scans every file)
 sastkit report .                               # re-render without re-scanning
 sastkit report reports/my-api/20261016T130349Z  # re-render one specific run
 sastkit report my-api                          # or just name the repo (newest run)

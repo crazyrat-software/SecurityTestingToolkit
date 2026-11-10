@@ -34,3 +34,6 @@ testsuite/
 SAST/reports/
 SAST/tests/
 SAST/examples/
+
+DAST/tests/
+DAST/examples/
