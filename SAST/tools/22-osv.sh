@@ -23,13 +23,22 @@ tool_run() {
 
   # v2 moved scanning under `scan source`; v1 took the path directly. Try the
   # v2 form first and fall back so the kit works with either image.
-  if sk_docker_run "$SK_CN" "$tool_net" "" "" "$tool_image" \
-       scan source --recursive "${excl[@]+"${excl[@]}"}" --format json --output /out/osv.json /src; then
-    return 0
+  # osv-scanner exits 128 when it finds no package source (lockfile, manifest,
+  # SBOM) to scan. That is "not applicable", not a failure: 78 tells the runner so.
+  local rc=0
+  sk_docker_run "$SK_CN" "$tool_net" "" "" "$tool_image" \
+    scan source --recursive "${excl[@]+"${excl[@]}"}" --format json --output /out/osv.json /src || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  if [ "$rc" -eq 128 ]; then
+    echo "no package sources (lockfiles/manifests) in the repository"
+    return 78
   fi
   docker rm -f "$SK_CN" >/dev/null 2>&1
   # A v2 binary also accepts the v1 form, so the excludes are kept: never fall
   # back to an unfiltered scan just because the network or the first attempt failed.
+  rc=0
   sk_docker_run "$SK_CN" "$tool_net" "" "" "$tool_image" \
-    --recursive "${excl[@]+"${excl[@]}"}" --format json --output /out/osv.json /src
+    --recursive "${excl[@]+"${excl[@]}"}" --format json --output /out/osv.json /src || rc=$?
+  [ "$rc" -eq 128 ] && { echo "no package sources (lockfiles/manifests) in the repository"; return 78; }
+  return "$rc"
 }

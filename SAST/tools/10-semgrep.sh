@@ -60,7 +60,9 @@ tool_run() {
   local d
   for d in $SK_EXCLUDES; do excl+=(--exclude="$d"); done
   while IFS= read -r d; do excl+=(--exclude="$d"); done < <(sk_ignore_patterns)
-  ignore_args=(--x-ignore-semgrepignore-files)
+  # Semgrep >= 1.1xx dropped --x-ignore-semgrepignore-files; pointing the ignore
+  # filename at one that never exists switches .semgrepignore handling off.
+  ignore_args=(--x-semgrepignore-filename=.sastkit-semgrepignore-disabled)
   if [ "${SK_SEMGREP_SCAN_ALL:-1}" = "1" ]; then
     ignore_args+=(--no-git-ignore)
   else
