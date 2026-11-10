@@ -596,7 +596,7 @@ cmd_scan() {
   sk_check_gate_and_severities
 
   export SK_PARALLEL SK_TOOL_TIMEOUT SK_PLATFORM SK_OFFLINE SK_AUTODETECT \
-         SK_MEMORY SK_CPUS SK_PIDS_LIMIT SK_TMPFS_SIZE SK_EXCLUDES SK_DEBUG \
+         SK_MEMORY SK_CPUS SK_PIDS_LIMIT SK_TMPFS_SIZE SK_EXCLUDES SK_USE_IGNOREFILE SK_DEBUG \
          SK_SEMGREP_RULES SK_SEMGREP_LANG_RULES SK_SEMGREP_UPLOAD SK_SEMGREP_SCAN_ALL SK_SEMGREP_REPO_NAME SK_SEMGREP_REPO_PREFIX \
          SK_TRIVY_SCANNERS SK_TRUFFLEHOG_VERIFY
   sk_require_docker
@@ -871,7 +871,10 @@ cmd_selftest() {
   before="$(sk_fingerprint "$sample")"
   # --severity all: the assertions below are about what the tools found, so a
   # narrowed report severity in the operator's config must not hide anything.
-  "$SK_ROOT/bin/sastkit" scan "$sample" --all-tools --severity all >/dev/null 2>&1
+  # The sample must be scanned in full, whatever ignore files or config say:
+  # .sastkitignore is switched off and semgrep applies no ignore files of its own.
+  SK_USE_IGNOREFILE=0 SK_SEMGREP_SCAN_ALL=1 \
+    "$SK_ROOT/bin/sastkit" scan "$sample" --all-tools --severity all >/dev/null 2>&1
   after="$(sk_fingerprint "$sample")"
 
   local findings; findings="$(sk_latest_run "$(sk_repo_dir_for "$sample")")/findings/findings.json"

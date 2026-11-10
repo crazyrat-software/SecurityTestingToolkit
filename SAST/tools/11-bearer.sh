@@ -26,6 +26,16 @@ tool_run() {
   local skips=""
   local d
   for d in $SK_EXCLUDES; do skips="${skips:+$skips,}$d"; done
+  # .sastkitignore (--skip-path takes a comma-separated glob list).
+  while IFS= read -r d; do
+    case "$d" in *,*) warn "bearer: skipping .sastkitignore pattern containing a comma: $d"; continue ;; esac
+    case "$d" in
+      */) d="${d%/}"; case "$d" in */*) d="$d/**" ;; *) d="**/$d/**" ;; esac ;;
+      */*) ;;
+      *) d="**/$d" ;;
+    esac
+    skips="${skips:+$skips,}$d"
+  done < <(sk_ignore_patterns)
 
   sk_docker_run "$SK_CN" "$tool_net" "$cache" /tmp/cache/bearer "$tool_image" \
     scan /src \

@@ -26,6 +26,13 @@ tool_run() {
   local excl=""
   local d
   for d in $SK_EXCLUDES; do excl="$excl -exclude-dir=$d"; done
+  # .sastkitignore: gosec has no file-level exclude, but -exclude-rules takes
+  # "path-regex:rules" pairs where * means every rule, and works for dirs and files.
+  local rules="" re
+  while IFS= read -r d; do
+    re="$(sk_ignore_regex "$d")"
+    rules="${rules:+$rules;}$re:*"
+  done < <(sk_ignore_patterns)
 
   # The vendor image's entrypoint is a wrapper written for GitHub Actions that
   # re-splits its arguments through the shell; call the binary directly.
@@ -35,5 +42,5 @@ tool_run() {
   # gosec cannot write next to a read-only source tree, so everything goes to /out.
   # shellcheck disable=SC2086
   sk_docker_run "$SK_CN" "$tool_net" "$cache" /gomodcache "$tool_image" \
-    -fmt sarif -out /out/gosec.sarif -no-fail -quiet $excl ./...
+    -fmt sarif -out /out/gosec.sarif -no-fail -quiet $excl ${rules:+"-exclude-rules=$rules"} ./...
 }

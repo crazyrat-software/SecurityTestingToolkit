@@ -1,0 +1,49 @@
+# .sastkitignore — paths every SAST/SCA tool in the kit should skip
+# (Semgrep, Trivy, Grype, OSV-Scanner). Read from the root of the scanned repo.
+#
+# Why one file: Trivy (.trivyignore), Grype (.grype.yaml) and OSV-Scanner
+# (osv-scanner.toml) have no path-ignore file like .semgrepignore, so sastkit
+# translates this file into each tool's own exclude flags.
+#
+# Syntax (gitignore-like, simplified):
+#   name/        a directory called "name" at any depth
+#   dir/sub/     a directory relative to the repo root
+#   *.min.js     a file glob
+#   # comment    comments and blank lines are ignored
+# Not supported (skipped): negation with "!" and ":include" lines.
+# Patterns containing whitespace are not supported.
+
+# Administrative folders used by version control systems
+.git/
+.svn/
+.hg/
+_darcs/
+CVS/
+
+# Large / generated
+build/
+vendor/
+dist/
+*.min.js
+.env/
+.tox/
+
+# Package managers
+node_modules/
+.npm/
+.yarn/
+.venv/
+_opam/
+_build/
+_cargo/
+
+# Common test paths
+test/
+tests/
+testsuite/
+*_test.go
+
+# SASTkit testing suite
+SAST/reports/
+SAST/tests/
+SAST/examples/

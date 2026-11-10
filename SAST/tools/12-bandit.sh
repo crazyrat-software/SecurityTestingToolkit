@@ -15,6 +15,14 @@ tool_run() {
   local skips=""
   local d
   for d in $SK_EXCLUDES; do skips="${skips:+$skips,}/src/$d"; done
+  # .sastkitignore (-x takes comma-separated fnmatch globs, where * crosses "/").
+  while IFS= read -r d; do
+    case "$d" in *,*) warn "bandit: skipping .sastkitignore pattern containing a comma: $d"; continue ;; esac
+    d="${d%/}"
+    # bandit joins relative patterns onto its working directory, so patterns are
+    # given as /src/... A bare name also gets /src/*/name for any depth.
+    case "$d" in */*) skips="${skips:+$skips,}/src/$d" ;; *) skips="${skips:+$skips,}/src/$d,/src/*/$d" ;; esac
+  done < <(sk_ignore_patterns)
 
   # The image's entrypoint is bandit itself.
   sk_docker_run "$SK_CN" "$tool_net" "" "" "$tool_image" \

@@ -16,6 +16,10 @@ tool_run() {
   local skips=""
   local d
   for d in $SK_EXCLUDES; do skips="$skips --skip-path $d"; done
+  # .sastkitignore -> --skip-path (a regex). An array: the regexes contain glob
+  # characters the host shell must not expand.
+  local -a ign=()
+  while IFS= read -r d; do ign+=(--skip-path "$(sk_ignore_regex "$d")"); done < <(sk_ignore_patterns)
 
   local off=""
   [ "${SK_OFFLINE:-0}" = "1" ] && off="--skip-download"
@@ -38,7 +42,7 @@ tool_run() {
   # shellcheck disable=SC2086
   sk_docker_run "$SK_CN" "$tool_net" "" "" "$tool_image" \
     -d /src -o sarif --output-file-path /out \
-      --soft-fail --compact --quiet $off $skips \
+      --soft-fail --compact --quiet $off $skips "${ign[@]+"${ign[@]}"}" \
     > "$SK_RAW/.checkov.stdout" 2>"$SK_RAW/.checkov.stderr"
   local rc=$?
 

@@ -45,32 +45,26 @@ tool_run() {
     rules=(--config=r/all)
   fi
 
-  local -a excl
+  # Exclusions are built ONCE, here, and are identical for `semgrep scan` (OSS
+  # rules) and `semgrep ci` (org policies, with or without the Pro engine), so
+  # using the API token or SK_SEMGREP_PRO never changes what is scanned:
+  #   always            SK_EXCLUDES + <repo>/.sastkitignore            -> --exclude
+  #   SCAN_ALL=0        + <repo>/.semgrepignore                        -> --exclude
+  #                     + .gitignore left to semgrep
+  #   SCAN_ALL=1        no .semgrepignore, no .gitignore (--no-git-ignore)
+  # Semgrep's own .semgrepignore handling is always switched off and replaced by
+  # the --exclude translation above, because engines differ in whether they apply
+  # it (`semgrep ci` with Pro does not). The price: `!` negations, `:include` and
+  # nested .semgrepignore files are not honoured, in either mode.
+  local -a excl ignore_args
   local d
   for d in $SK_EXCLUDES; do excl+=(--exclude="$d"); done
-
-  # Scan every file: do not apply .gitignore or .semgrepignore (SK_EXCLUDES still
-  # applies). Off (0) leaves semgrep's own ignore handling in place.
-  local -a ignore_args=()
+  while IFS= read -r d; do excl+=(--exclude="$d"); done < <(sk_ignore_patterns)
+  ignore_args=(--x-ignore-semgrepignore-files)
   if [ "${SK_SEMGREP_SCAN_ALL:-1}" = "1" ]; then
-    ignore_args=(--no-git-ignore --x-ignore-semgrepignore-files)
-    [ "$use_ci" != "1" ] || warn "semgrep: SK_SEMGREP_SCAN_ALL=1 does not apply to 'semgrep ci' (it scans only git-tracked files)"
-  fi
-
-  # `semgrep ci` with the Pro engine (SK_SEMGREP_PRO=1) does not apply
-  # .semgrepignore to the files it scans, so SAST/examples, tests/ etc. were still
-  # reported. --exclude is honoured by every engine, so hand the repo's
-  # .semgrepignore patterns to it explicitly. Negations (!) have no --exclude
-  # equivalent and are skipped.
-  if [ "$use_ci" = "1" ] && [ "${SK_SEMGREP_SCAN_ALL:-1}" != "1" ] && [ -f "$SK_REPO/.semgrepignore" ]; then
-    local line
-    while IFS= read -r line || [ -n "$line" ]; do
-      line="${line%$'\r'}"
-      line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
-      case "$line" in ""|"#"*|"!"*|":include "*) continue ;; esac
-      line="${line#/}"
-      excl+=(--exclude="$line")
-    done < "$SK_REPO/.semgrepignore"
+    ignore_args+=(--no-git-ignore)
+  else
+    while IFS= read -r d; do excl+=(--exclude="$d"); done < <(sk_ignore_patterns "$SK_REPO/.semgrepignore")
   fi
 
   if [ "$use_ci" = "1" ]; then
@@ -123,7 +117,7 @@ tool_run() {
           git -c user.email=sastkit@localhost -c user.name=sastkit commit -q -m scan --allow-empty || exit 1
         fi
         exec semgrep ci "$@"' sh \
-        "${excl[@]}" "${ci_extra[@]}" \
+        "${excl[@]}" "${ignore_args[@]}" "${ci_extra[@]}" \
         --sarif --output=/out/semgrep.sarif \
         --metrics=off --disable-version-check \
         --timeout 120 --max-target-bytes 2000000 \

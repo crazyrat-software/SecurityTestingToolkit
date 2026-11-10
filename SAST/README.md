@@ -96,7 +96,7 @@ sastkit scan . --min-confidence 45             # hide low-confidence single-sour
 sastkit scan . --severity critical,high        # report only these severities
 sastkit scan . --offline                       # no network; use cached databases
 sastkit scan . --all-tools                     # ignore stack detection
-sastkit scan . --semgrep-respect-ignore        # semgrep honours .gitignore/.semgrepignore (default: scans every file)
+sastkit scan . --semgrep-respect-ignore        # semgrep honours .gitignore/.semgrepignore (SK_SEMGREP_SCAN_ALL=0, the shipped default)
 sastkit report .                               # re-render without re-scanning
 sastkit report reports/my-api/20261016T130349Z  # re-render one specific run
 sastkit report my-api                          # or just name the repo (newest run)
@@ -681,3 +681,41 @@ OSI-approved and free for commercial use. The two that are not, **Brakeman**
 (Elastic-2.0, no hosted-service offering), are set out in full in
 [`NOTICE`](NOTICE) — read it before pointing this at a commercial codebase or
 building a product on top of it.
+
+## Ignoring paths: `.sastkitignore`
+
+Put a gitignore-style `.sastkitignore` at the root of the scanned repository and
+every scanner in the kit skips those paths. One file is used because only Semgrep
+has a path-ignore file of its own (`.semgrepignore`); the others have none
+(`.trivyignore`, `.gitleaksignore`, `osv-scanner.toml` and `.grype.yaml` suppress
+findings or are tool config), so sastkit translates `.sastkitignore` into each
+tool's own exclude mechanism: flags for Semgrep, Trivy, Grype, OSV-Scanner, Syft,
+Bearer, Bandit, Checkov, TruffleHog, gosec, Brakeman and Hadolint, and a generated
+config for Gitleaks and njsscan (a repo's own `.gitleaks.toml` / `.njsscan` is
+extended, not replaced). It is applied on top of `SK_EXCLUDES` and, for Semgrep,
+regardless of `--semgrep-scan-all`.
+
+Supported: `name/`, `dir/sub/`, file globs, comments. Not supported: `!` negation,
+`:include`, patterns containing whitespace. Brakeman takes literal paths only, so
+globs are skipped for it; OSV-Scanner excludes directories only.
+
+### Semgrep: same exclusions with or without the API token / Pro
+
+`semgrep scan` (no token), `semgrep ci` (with `SEMGREP_APP_TOKEN`) and the Pro
+engine (`SK_SEMGREP_PRO=1`) all get the same exclusions, built once in
+`tools/10-semgrep.sh`:
+
+| | `SK_SEMGREP_SCAN_ALL=0` (default) | `SK_SEMGREP_SCAN_ALL=1` |
+|---|---|---|
+| `SK_EXCLUDES` and `.sastkitignore` | excluded | excluded |
+| `.semgrepignore` | excluded (translated to `--exclude`) | not applied |
+| `.gitignore` | left to semgrep | not applied (`--no-git-ignore`) |
+
+Semgrep's own `.semgrepignore` handling is always switched off and replaced by
+that translation, because engines disagree on whether they apply it. Consequence:
+`!` negations, `:include` and nested `.semgrepignore` files are not honoured in
+either mode. `semgrep ci` still scans git-tracked files only.
+
+Turn it off with `SK_USE_IGNOREFILE=0`. `sastkit selftest` always does, and also
+makes Semgrep ignore its own ignore files, so the bundled vulnerable sample is
+scanned in full. `sastkit doctor` does not scan anything.

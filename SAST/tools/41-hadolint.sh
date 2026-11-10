@@ -14,16 +14,22 @@ tool_desc="Dockerfile linting including embedded shell checks"
 
 tool_run() {
   local -a files
-  local f prune="" d
-  for d in $SK_EXCLUDES; do prune="$prune -name $d -o"; done
-  prune="${prune% -o}"
+  local f d
+  local -a prune=()
+  for d in $SK_EXCLUDES; do prune+=(-name "$d" -o); done
+  # .sastkitignore -> find -prune tests. A bare name matches at any depth, a
+  # pattern with a slash is relative to the repo root.
+  while IFS= read -r d; do
+    d="${d%/}"
+    case "$d" in */*) prune+=(-path "./$d" -o) ;; *) prune+=(-name "$d" -o) ;; esac
+  done < <(sk_ignore_patterns)
+  [ "${#prune[@]}" -eq 0 ] || unset 'prune[${#prune[@]}-1]'
 
   # Resolve the file list on the host; hadolint takes explicit paths.
-  # shellcheck disable=SC2086
   while IFS= read -r f; do
     [ -n "$f" ] && files+=("/src/${f#./}")
   done <<EOF
-$(cd "$SK_REPO" && find . \( $prune \) -prune -o -type f \
+$(cd "$SK_REPO" && find . ${prune[@]+\( "${prune[@]}" \) -prune -o} -type f \
     \( -name 'Dockerfile' -o -name 'Dockerfile.*' -o -name '*.Dockerfile' -o -name 'Containerfile' \) \
     -print 2>/dev/null | head -200)
 EOF

@@ -24,6 +24,15 @@ tool_run() {
   local -a excl
   local d
   for d in $SK_EXCLUDES; do excl+=(--exclude "./$d/**"); done
+  # .sastkitignore: "dir/" excludes the directory's contents, anything else the
+  # path or glob itself. A bare name matches at any depth.
+  while IFS= read -r d; do
+    case "$d" in
+      */) d="${d%/}"; case "$d" in */*) excl+=(--exclude "./$d/**") ;; *) excl+=(--exclude "**/$d/**") ;; esac ;;
+      */*) excl+=(--exclude "./$d" --exclude "./$d/**") ;;
+      *) excl+=(--exclude "**/$d" --exclude "**/$d/**") ;;
+    esac
+  done < <(sk_ignore_patterns)
 
   sk_docker_run "$SK_CN" "$tool_net" "$cache" /cache "$tool_image" \
     dir:/src -o json --file /out/grype.json -q "${excl[@]+"${excl[@]}"}"

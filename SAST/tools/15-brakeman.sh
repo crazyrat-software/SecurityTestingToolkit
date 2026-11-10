@@ -12,8 +12,19 @@ tool_precision=70
 tool_desc="Ruby on Rails static analysis"
 
 tool_run() {
+  # .sastkitignore -> --skip-files. Brakeman takes literal app-relative paths only
+  # (directories end in "/"), so globs cannot be expressed and are skipped.
+  local skips="" p
+  while IFS= read -r p; do
+    case "$p" in
+      *[\*\?\[\,]*) debug "brakeman: .sastkitignore glob not supported: $p"; continue ;;
+    esac
+    skips="${skips:+$skips,}$p"
+  done < <(sk_ignore_patterns)
+
   sk_docker_run "$SK_CN" "$tool_net" "" "" "$tool_image" \
     -p /src \
       -f sarif -o /out/brakeman.sarif \
-      --force-scan --no-exit-on-warn --no-exit-on-error --no-progress
+      --force-scan --no-exit-on-warn --no-exit-on-error --no-progress \
+      ${skips:+--skip-files "$skips"}
 }

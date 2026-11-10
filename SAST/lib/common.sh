@@ -78,6 +78,50 @@ sk_contains() {
 # the gate from the environment or the CLI, both of which outrank this file.
 SK_CONFIG_ALLOW_FROM_REPO="SK_EXCLUDES SK_ENABLE SK_DISABLE SK_AUTODETECT SK_FAIL_ON SK_MIN_CONFIDENCE"
 
+# ---------------------------------------------------------------------------
+# .sastkitignore — one ignore file for every tool
+# ---------------------------------------------------------------------------
+# Semgrep has .semgrepignore, but Trivy (.trivyignore), Grype (.grype.yaml) and
+# OSV-Scanner (osv-scanner.toml) have no path-ignore file of the same kind: the
+# first two suppress findings by ID or need tool-specific config, the last
+# suppresses advisories. So the kit reads a single gitignore-style
+# <repo>/.sastkitignore and translates it into each tool's own exclude flags.
+#
+# Prints the usable patterns, one per line: comments, blanks, negations (!) and
+# `:include` lines are dropped (no tool exclude flag can express them), a leading
+# "/" is removed, and a trailing "/" (directory) is kept. Prints nothing if the
+# file is absent.
+sk_ignore_patterns() {
+  local file="${1:-${SK_REPO:-}/.sastkitignore}" line
+  # SK_USE_IGNOREFILE=0 turns the file off (sastkit selftest does, so the bundled
+  # vulnerable sample is always scanned in full).
+  [ "${SK_USE_IGNOREFILE:-1}" = "0" ] && return 0
+  [ -f "$file" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+    case "$line" in ""|"#"*|"!"*|":include "*) continue ;; esac
+    line="${line#/}"
+    [ -n "$line" ] && printf '%s\n' "$line"
+  done < "$file"
+  return 0
+}
+
+# A .sastkitignore pattern as an ERE/RE2/Python-compatible regex, for the tools
+# that take regular expressions rather than globs (Checkov, TruffleHog, Gitleaks,
+# gosec). Deliberately loose about where the path starts, because those tools
+# disagree on whether paths are shown relative to the root, absolute, or with a
+# leading "/": the match is on a whole path component boundary.
+#   name/ -> (^|/)name(/|$)      *.min.js -> (^|/)[^/]*\.min\.js$
+sk_ignore_regex() {
+  local p="$1" dir=0 re
+  case "$p" in */) dir=1; p="${p%/}" ;; esac
+  re="$(printf '%s' "$p" | sed -e 's/[.+^$(){}|\\]/\\&/g' -e 's/\[/\\[/g' -e 's/\]/\\]/g' \
+        -e 's/\*\*/@@DS@@/g' -e 's/\*/[^\/]*/g' -e 's/@@DS@@/.*/g' -e 's/?/[^\/]/g')"
+  if [ "$dir" = "1" ]; then printf '(^|/)%s(/|$)\n' "$re"
+  else printf '(^|/)%s$\n' "$re"; fi
+}
+
 # Environment variables that arrived before anything was sourced, captured once
 # so a config file cannot be mistaken for one. Removed on exit by bin/sastkit.
 sk_capture_env_overrides() {

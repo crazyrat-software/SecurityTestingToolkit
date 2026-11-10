@@ -17,6 +17,19 @@ tool_run() {
   local skips=""
   local d
   for d in $SK_EXCLUDES; do skips="$skips --skip-dirs $d"; done
+  # .sastkitignore: "dir/" -> --skip-dirs, anything else -> --skip-files and
+  # --skip-dirs. A bare name matches at any depth; a pattern with a slash is
+  # relative to the scan root. Held in an array so the host shell does not
+  # glob-expand `**` against sastkit's own working directory.
+  local -a ign=()
+  local p
+  while IFS= read -r p; do
+    case "$p" in
+      */) p="${p%/}"; case "$p" in */*) ign+=(--skip-dirs "$p") ;; *) ign+=(--skip-dirs "**/$p") ;; esac ;;
+      */*) ign+=(--skip-files "$p" --skip-dirs "$p") ;;
+      *) ign+=(--skip-files "**/$p" --skip-dirs "**/$p") ;;
+    esac
+  done < <(sk_ignore_patterns)
 
   local dbflags=""
   [ "${SK_OFFLINE:-0}" = "1" ] && dbflags="--skip-db-update --skip-java-db-update --offline-scan"
@@ -30,5 +43,6 @@ tool_run() {
       --scanners "${SK_TRIVY_SCANNERS:-vuln,secret,misconfig,license}" \
       --format json --output /out/trivy.json \
       --exit-code 0 --quiet --no-progress \
-      $dbflags $skips
+      $dbflags $skips \
+      "${ign[@]+"${ign[@]}"}"
 }
