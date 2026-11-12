@@ -20,7 +20,7 @@ Scans a repository with 14 open-source scanners, each in its own sandboxed conta
 - **Optional Claude integration (off by default):** a *review* role that reads the repo to find what scanners miss, and a *triage* role that annotates the report with verdicts and a ranked fix plan. It cannot add, remove or re-count findings.
 - **Reports:** interactive HTML, printable HTML, HTML with code snippets, Markdown summary, JSON and SARIF (GitHub code scanning), plus a CycloneDX/SPDX SBOM.
 - **CI-friendly:** `--fail-on <severity>` gate, `--severity` filtering, `--offline` mode, image pinning, and timestamped runs under `reports/<repo>/`.
-- **Single config file:** `config/sastkit.conf`; a scanned repo may only set six scope and gating keys.
+- **Single config file:** `config/sastkit.conf`; per-repo overrides go in `config/<repo>/sastkit.conf`.
 
 ```bash
 ./bin/sastkit update && ./bin/sastkit doctor

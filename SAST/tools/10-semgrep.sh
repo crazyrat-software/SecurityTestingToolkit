@@ -18,7 +18,7 @@ tool_run() {
   # pulls the org's rules from the Semgrep AppSec Platform. The token is passed
   # by name only, so Docker inherits the value; it never appears in the command
   # line, `docker inspect` output or the --debug log. It comes from the operator's
-  # environment and is not in SK_CONFIG_ALLOW_FROM_REPO.
+  # environment, never from a repo config.
   local use_ci=0
   if [ -n "${SEMGREP_APP_TOKEN:-}" ]; then
     if [ "${SK_OFFLINE:-0}" = "1" ]; then
