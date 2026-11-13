@@ -19,7 +19,15 @@ tool_run() {
   # .sastkitignore -> --skip-path (a regex). An array: the regexes contain glob
   # characters the host shell must not expand.
   local -a ign=()
-  while IFS= read -r d; do ign+=(--skip-path "$(sk_ignore_regex "$d")"); done < <(sk_ignore_patterns)
+  # Wildcard entries (*.min.js, *_test.go) are NOT passed: checkov's Terraform
+  # module finder does '|'.join(f"({paths})"), which joins the pattern character
+  # by character, so any quantifier (`*`) lands right after a `|` and raises
+  # `re.error: nothing to repeat`. The crash orphans the forked workers, which
+  # then hang until the tool timeout / OOM kill. Directory entries are safe.
+  while IFS= read -r d; do
+    case "$d" in *[\*\?]*) continue ;; esac
+    ign+=(--skip-path "$(sk_ignore_regex "$d")")
+  done < <(sk_ignore_patterns)
 
   local off=""
   [ "${SK_OFFLINE:-0}" = "1" ] && off="--skip-download"

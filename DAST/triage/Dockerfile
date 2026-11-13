@@ -7,7 +7,7 @@
 # Neither role is given a way to reach the scan target: the model reads captured
 # text, it never sends a packet. Pin the Claude Code release with
 # CLAUDE_CODE_VERSION in config/dastkit.conf.
-FROM node:22-slim
+FROM node:24.22.3-trixie-slim
 
 ARG CLAUDE_CODE_VERSION=latest
 

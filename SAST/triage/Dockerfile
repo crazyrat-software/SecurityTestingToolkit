@@ -5,7 +5,7 @@
 # `review` gets the repository (read-only) and findings/; `triage` gets
 # report-full.html (read-only) and a scratch directory, and no repository.
 # Pin the Claude Code release with SK_CLAUDE_VERSION in config/sastkit.conf.
-FROM node:22-slim
+FROM node:24.22.3-trixie-slim
 
 ARG CLAUDE_CODE_VERSION=latest
 
