@@ -104,6 +104,9 @@ ${C_BOLD}SCAN OPTIONS${C_RESET}
       --triage           Finish with Claude triage of report-full.html and a fix plan
                          (config section 11)
       --no-triage        Skip it even if SK_TRIAGE=1
+      --batch            Plain output for scripts and background runs: one
+                         "started" / "finished" line per tool, no animation
+                         (automatic when stderr is not a terminal; SK_BATCH=1)
       --debug            Print every docker command
 
 ${C_BOLD}EXAMPLES${C_RESET}
@@ -472,6 +475,8 @@ run_one_tool() {
     export SK_CN
     local started ended rc status
     started="$(date +%s)"
+    printf '%s\t%s\n' "$tool_name" "$started" > "$SK_RAW/.running.$tool_id"
+    [ "$SK_BATCH" = "1" ] && step "$tool_name started"
 
     sk_timeout "$SK_TOOL_TIMEOUT" "$SK_CN" tool_run \
       >"$SK_RAW/.$tool_id.log" 2>&1
@@ -513,16 +518,105 @@ run_one_tool() {
       [ -n "$reason" ] || reason="exit $rc with no output and no log"
     fi
 
+    # What the live display shows for this tool: a level and a short text. It is
+    # written before the status file, which is what marks the tool as finished.
+    local lvl txt
+    case "$status" in
+      ok)      lvl=ok;   txt="finished ($((ended - started))s): $(sk_raw_count_text "$tool_id")" ;;
+      skipped) lvl=skip; txt="not run: ${reason:-nothing to scan}" ;;
+      timeout) lvl=warn; txt="timed out after ${SK_TOOL_TIMEOUT}s" ;;
+      *)       lvl=err;  txt="failed (exit $rc): $reason — see raw/.$tool_id.log" ;;
+    esac
+    printf '%s\t%s\n' "$lvl" "$txt" > "$SK_RAW/.line.$tool_id"
     printf '%s\t%s\t%s\t%s\t%s\n' "$tool_id" "$status" "$((ended - started))" "$rc" "$reason" \
       > "$SK_RAW/.status.$tool_id"
+    rm -f "$SK_RAW/.running.$tool_id"
 
-    case "$status" in
-      ok)      ok      "$tool_name finished ($((ended - started))s)" ;;
-      skipped) step    "$tool_name not run: ${reason:-nothing to scan}" ;;
-      timeout) warn    "$tool_name timed out after ${SK_TOOL_TIMEOUT}s" ;;
-      *)       err     "$tool_name failed (exit $rc): $reason — see raw/.$tool_id.log" ;;
-    esac
+    # Batch mode: one plain line per event. The interactive display reads the
+    # files above instead and prints nothing from here.
+    if [ "$SK_BATCH" = "1" ]; then
+      case "$lvl" in
+        ok)   ok   "$tool_name $txt" ;;
+        skip) step "$tool_name $txt" ;;
+        warn) warn "$tool_name $txt" ;;
+        *)    err  "$tool_name $txt" ;;
+      esac
+    fi
   )
+}
+
+# "N findings" / "no findings" for one tool, from its raw output as it stands now
+# (before correlation and filtering, so it can differ from the final report's
+# per-tool count). Runs on the host's python3; "finding count unavailable" if
+# that is missing or the output cannot be parsed.
+sk_raw_count_text() {
+  local out
+  command -v python3 >/dev/null 2>&1 \
+    && out="$(python3 "$SK_ROOT/aggregator/aggregate.py" --count-raw "$SK_RAW" 2>/dev/null)" \
+    || { printf 'finding count unavailable'; return 0; }
+  out="$(printf '%s\n' "$out" | awk -v t="$1" '$1 == t {print $2}')"
+  case "$out" in ''|0) printf 'no findings' ;; *) printf '%s raw findings' "$out" ;; esac
+}
+
+# The interactive display: one line per tool, redrawn in place. A tool is queued
+# until its .running file appears, running (with a spinner and elapsed time) until
+# its .status file appears, then shows the outcome run_one_tool left in .line.
+# Arrays T_ID / T_NAME hold the selected tools in run order.
+SK_SPIN_I=0
+SK_DRAWN=0
+sk_term_cols() {
+  local c
+  c="$({ stty size <&2; } 2>/dev/null | awk '{print $2}')"
+  case "$c" in ''|*[!0-9]*) c="${COLUMNS:-80}" ;; esac
+  case "$c" in ''|*[!0-9]*) c=80 ;; esac
+  printf '%s' "$c"
+}
+
+sk_render_tools() {
+  local i id name lvl txt since now sp glyph col room n=${#T_ID[@]}
+  room=$(( $(sk_term_cols) - SK_NAMEW - 6 ))
+  [ "$room" -ge 10 ] || room=10
+  now="$(date +%s)"
+  SK_SPIN_I=$(( (SK_SPIN_I + 1) % 4 ))
+  case "$SK_SPIN_I" in 0) sp='|' ;; 1) sp='/' ;; 2) sp='-' ;; *) sp='\' ;; esac
+  [ "$SK_DRAWN" = "1" ] && printf '\033[%dA' "$n" >&2
+  for ((i = 0; i < n; i++)); do
+    id="${T_ID[$i]}"; name="${T_NAME[$i]}"
+    if [ -f "$SK_RAW/.status.$id" ]; then
+      lvl=ok; txt="finished"
+      IFS=$'\t' read -r lvl txt < "$SK_RAW/.line.$id" 2>/dev/null || true
+      case "$lvl" in
+        ok)   glyph="✓"; col="$C_GRN" ;;
+        skip) glyph="·"; col="$C_DIM" ;;
+        warn) glyph="!"; col="$C_YEL" ;;
+        *)    glyph="✗"; col="$C_RED" ;;
+      esac
+    elif [ -f "$SK_RAW/.running.$id" ]; then
+      IFS=$'\t' read -r _ since < "$SK_RAW/.running.$id" 2>/dev/null || since="$now"
+      glyph="$sp"; col="$C_CYN"
+      txt="running ($(( now - ${since:-$now} ))s)"
+    else
+      glyph="·"; col="$C_DIM"; txt="queued"
+    fi
+    txt="${txt//$'\r'/}"
+    printf '\r\033[K  %s%s%s %-*s %s\n' "$col" "$glyph" "$C_RESET" "$SK_NAMEW" "$name" "${txt:0:$room}" >&2
+  done
+  SK_DRAWN=1
+}
+
+# Printed every SK_HEARTBEAT seconds while a scan runs: which tools are still going
+# and for how long, so a slow one is visible before it finishes.
+sk_print_running() {
+  local rf name since now out="" n=0
+  now="$(date +%s)"
+  for rf in "$SK_RAW"/.running.*; do
+    [ -f "$rf" ] || continue
+    IFS=$'\t' read -r name since < "$rf"
+    out="$out ${name}($((now - since))s)"
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] && step "still running ($n):${out}"
+  return 0
 }
 
 # One line per tool saying which of four things happened: it ran and found
@@ -562,7 +656,7 @@ cmd_scan() {
   # an explicit flag always outranks both the global and the repo-local config.
   local cli_parallel="" cli_failon="" cli_minconf="" cli_timeout="" \
         cli_platform="" cli_offline="" cli_autodetect="" cli_severity="" \
-        cli_full="" cli_triage="" cli_review="" cli_sgall="" cli_risk=""
+        cli_full="" cli_triage="" cli_review="" cli_sgall="" cli_risk="" cli_batch=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -587,6 +681,7 @@ cmd_scan() {
       --no-claude-review)   cli_review=0; shift ;;
       --triage)             cli_triage=1; shift ;;
       --no-triage)          cli_triage=0; shift ;;
+      --batch)              cli_batch=1; shift ;;
       --debug)              SK_DEBUG=1; shift ;;
       -h|--help)            usage; return 0 ;;
       -*)                   die "unknown option: $1" ;;
@@ -615,6 +710,12 @@ cmd_scan() {
     warn "triage reads report-full.html — writing it although SK_REPORT_FULL=0"
     SK_REPORT_FULL=1
   fi
+  SK_BATCH="${SK_BATCH:-0}"
+  [ -n "$cli_batch" ]      && SK_BATCH="$cli_batch"
+  # The animated display needs a terminal; anything else (cron, CI, a pipe, a
+  # redirect) gets the plain line-by-line output whether or not --batch was given.
+  [ -t 2 ] || SK_BATCH=1
+  export SK_BATCH
   [ -n "$cli_review" ]     && SK_CLAUDE_REVIEW="$cli_review"
   [ -n "$cli_triage" ]     && SK_TRIAGE="$cli_triage"
 
@@ -671,6 +772,7 @@ cmd_scan() {
 
   sk_detect_stack "$SK_REPO"
   sk_detect_manifests "$SK_REPO"
+  step "size:       $(sk_repo_stats "$SK_REPO")"
   step "detected:   ${SK_LANGS:-nothing recognised}"
   [ "$SK_HAS_MANIFEST" = "1" ] || step "no dependency lockfile found — SCA coverage will be thin"
   [ "$SK_OFFLINE" = "1" ] && warn "offline mode: databases will not refresh"
@@ -737,15 +839,45 @@ cmd_scan() {
       docker rm -f "$c" >/dev/null 2>&1
     done
   }
-  trap 'err "interrupted — cleaning up containers"; sk_kill_run_containers; exit 130' INT TERM
+  trap '[ "$SK_BATCH" = "1" ] || printf "\033[?25h\n" >&2; err "interrupted — cleaning up containers"; sk_kill_run_containers; exit 130' INT TERM
 
+  local hb="${SK_HEARTBEAT:-30}" hb_last; hb_last="$(date +%s)"
+  sk_heartbeat() {
+    [ "$hb" -gt 0 ] 2>/dev/null || return 0
+    if [ $(( $(date +%s) - hb_last )) -ge "$hb" ]; then
+      sk_print_running; hb_last="$(date +%s)"
+    fi
+  }
+  # The tools in run order, for the interactive display.
+  T_ID=(); T_NAME=(); T_FILE=(); SK_NAMEW=0
   for f in $selected; do
-    while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$SK_PARALLEL" ]; do
-      sleep 1
+    sk_load_tool_meta "$f"
+    T_FILE+=("$f"); T_ID+=("$tool_id"); T_NAME+=("$tool_name")
+    [ "${#tool_name}" -gt "$SK_NAMEW" ] && SK_NAMEW="${#tool_name}"
+  done
+
+  local total=${#T_FILE[@]} next=0 running tick=0.15
+  if [ "$SK_BATCH" = "1" ]; then
+    tick=1
+  else
+    printf '\033[?25l' >&2        # hide the cursor while the table redraws
+    SK_DRAWN=0
+  fi
+  while :; do
+    running="$(jobs -rp | wc -l | tr -d ' ')"
+    while [ "$next" -lt "$total" ] && [ "$running" -lt "$SK_PARALLEL" ]; do
+      run_one_tool "${T_FILE[$next]}" &
+      next=$((next + 1)); running=$((running + 1))
     done
-    run_one_tool "$f" &
+    [ "$next" -ge "$total" ] && [ "$running" -eq 0 ] && break
+    if [ "$SK_BATCH" = "1" ]; then sk_heartbeat; else sk_render_tools; fi
+    sleep "$tick"
   done
   wait
+  if [ "$SK_BATCH" != "1" ]; then
+    sk_render_tools                 # final state of every line
+    printf '\033[?25h' >&2
+  fi
   trap - INT TERM
 
   local end_ts; end_ts="$(date +%s)"

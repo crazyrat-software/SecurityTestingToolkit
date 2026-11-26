@@ -5589,7 +5589,18 @@ def main():
                     help="library families with fewer findings share one 'other libraries' risk")
     ap.add_argument("--risk-separate-packages", default="",
                     help="comma-separated library families or packages that always get a risk of their own")
+    ap.add_argument("--count-raw", default="",
+                    help="print '<tool> <count>' lines for the raw findings in this "
+                         "directory (before correlation or filtering) and exit; used "
+                         "for the live per-tool status during a scan")
     args = ap.parse_args()
+    if args.count_raw:
+        counts = defaultdict(int)
+        for f in load_all(args.count_raw)[0]:
+            counts[f["tool"]] += 1
+        for t, n in sorted(counts.items()):
+            print(t, n)
+        return 0
     try:
         reported = parse_severities(args.severities)
         risk_cfg = risk_config_from_args(args, "")

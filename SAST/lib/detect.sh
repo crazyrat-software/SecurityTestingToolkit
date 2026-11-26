@@ -99,3 +99,29 @@ sk_detect_manifests() {
   done
   export SK_HAS_MANIFEST
 }
+
+# Overall size and file count of a repository, for the scan header. Prints
+# "<size>, <N> files" and, when SK_EXCLUDES removes some of them from what the
+# tools see, "(<M> in scan scope)". Portable: du -sk and find only.
+sk_repo_stats() {
+  local repo="$1" kb total scoped d prune="" size
+  kb="$(du -sk "$repo" 2>/dev/null | awk '{print $1}')"
+  total="$(cd "$repo" && find . -type f 2>/dev/null | wc -l | tr -d ' ')"
+  for d in $SK_EXCLUDES; do prune="$prune -name $d -o"; done
+  prune="${prune% -o}"
+  if [ -n "$prune" ]; then
+    # shellcheck disable=SC2086
+    scoped="$(cd "$repo" && find . \( $prune \) -prune -o -type f -print 2>/dev/null | wc -l | tr -d ' ')"
+  else
+    scoped="$total"
+  fi
+  size="$(awk -v k="${kb:-0}" 'BEGIN {
+    if (k >= 1048576) printf "%.1f GB", k/1048576;
+    else if (k >= 1024) printf "%.1f MB", k/1024;
+    else printf "%d KB", k }')"
+  if [ "$scoped" != "$total" ]; then
+    printf '%s, %s files (%s in scan scope)' "$size" "$total" "$scoped"
+  else
+    printf '%s, %s files' "$size" "$total"
+  fi
+}

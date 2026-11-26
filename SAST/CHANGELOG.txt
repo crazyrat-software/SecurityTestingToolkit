@@ -11,6 +11,18 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+1.2.0 - 2026-11-26
+------------------
+Added
+  - Two scan output modes. Default: one live line per tool (spinner, elapsed time,
+    then outcome and raw finding count), redrawn in place. --batch (SK_BATCH=1,
+    and automatic when stderr is not a terminal): plain "started" / "finished"
+    lines with no animation, for scripts, CI and background runs.
+  - Raw finding count per tool in the live status (aggregate.py --count-raw).
+  - SK_HEARTBEAT: "still running" lines in batch mode while tools work.
+  - Repository size and file count in the scan header.
+
+
 1.1.0 - 2026-11-26
 ------------------
 Added
