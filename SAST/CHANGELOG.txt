@@ -1,0 +1,62 @@
+sastkit changelog
+=================
+
+Versions are MAJOR.MINOR.PATCH. The current version is in the VERSION file; it is
+shown by `sastkit version` and written into raw/_manifest.json of every run.
+  MAJOR  a change that breaks existing config, output files or CLI use
+  MINOR  new features or options, compatible with existing config
+  PATCH  bug fixes only
+To release: edit VERSION, add an entry at the top of this file.
+
+Newest first.
+
+
+1.1.0 - 2026-11-26
+------------------
+Added
+  - Versioning: VERSION file and this changelog.
+  - Per-tool confidence thresholds: SK_MIN_CONFIDENCE_<TOOL> (for example
+    SK_MIN_CONFIDENCE_SEMGREP=40) override SK_MIN_CONFIDENCE for findings that
+    only that tool reported. Also available as --tool-min-confidence in the
+    aggregator.
+  - Adversarial risk file (findings/adversarial-risks.md) options: SK_RISK_* in
+    the config and --risk-* flags on scan and report (title prefix, tags,
+    assignee, status, exposure, package grouping).
+  - Per-repository config: config/<repo>/sastkit.conf.
+  - SK_MAVEN_REPO: Trivy reads a read-only Maven repository (defaults to
+    ~/.m2/repository when present) instead of downloading dependencies on every
+    scan.
+  - SK_EXTRA_MOUNTS: lets a tool add read-only bind mounts to its container.
+  - Warning when another sastkit scan is already running and sharing Docker's RAM.
+
+Changed
+  - Semgrep severity now comes from the rule's own severity (the one the Semgrep
+    Platform shows), read from raw/semgrep.json, instead of the SARIF level.
+    Critical rules are no longer reported as High. Runs without semgrep.json fall
+    back to the SARIF level as before.
+  - Semgrep now also writes raw/semgrep.json next to raw/semgrep.sarif.
+  - Out-of-memory (exit 137) failures report which limit was probably hit.
+  - Default SK_REPORT_SEVERITIES is "critical high" and SK_PARALLEL is 2,
+    SK_MEMORY is 6g (see config/sastkit.conf).
+
+Fixed
+  - Trivy aborting the whole scan when Maven Central throttles requests (HTTP
+    429): it is retried once without remote Maven lookups, and the warning says
+    Java coverage is reduced for that run.
+  - Single-tool findings (notably most Semgrep findings) being dropped by the
+    confidence filter with no way to tune it per tool.
+
+
+1.0.0 - 2026-11-13
+------------------
+First tagged release (development began 2026-09-09).
+  - Containerised SAST/SCA scanners run read-only against a repository: Semgrep,
+    Bearer, Bandit, njsscan, gosec, Brakeman, Trivy, Grype, OSV-Scanner, Syft,
+    Gitleaks, TruffleHog, Checkov, Hadolint.
+  - Findings correlated across tools, scored for confidence, written as
+    report.html, report-printable.html, report-full.html, findings.json,
+    summary.md and SARIF.
+  - Semgrep AppSec Platform rules via SEMGREP_APP_TOKEN (semgrep ci).
+  - Claude Code review and triage options.
+  - Ignore files (.sastkitignore, global ignore list) and sensitive-data masking.
+  - Reports kept outside the scanned repository, one directory per run.

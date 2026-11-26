@@ -2408,6 +2408,37 @@ SARIF_TOOLS = {
 }
 
 
+# Semgrep's own severities, as the AppSec Platform shows them. The SARIF cannot
+# carry them: it folds critical and error into "error" and info into "note".
+SEMGREP_PLATFORM_SEV = {"critical": "critical", "error": "high", "high": "high",
+                        "warning": "medium", "medium": "medium", "info": "low",
+                        "low": "low"}
+
+
+def apply_semgrep_platform_severity(findings, raw_dir):
+    """Replace the severity of Semgrep findings with the rule's own severity,
+    read from raw/semgrep.json (the same run's JSON output), matched on rule id,
+    file and line. Returns how many findings changed. A run with no semgrep.json,
+    or a finding it does not list, keeps the SARIF-derived severity."""
+    doc = read_json(os.path.join(raw_dir, "semgrep.json"))
+    if not isinstance(doc, dict):
+        return 0
+    sev = {}
+    for r in doc.get("results") or []:
+        s = SEMGREP_PLATFORM_SEV.get(str((r.get("extra") or {}).get("severity") or "").lower())
+        if s:
+            sev[(r.get("check_id"), relpath(r.get("path")), (r.get("start") or {}).get("line"))] = s
+    changed = 0
+    for f in findings:
+        if f.get("tool") != "semgrep":
+            continue
+        s = sev.get((f.get("rule_id"), f.get("file"), f.get("start_line")))
+        if s and s != f["severity"]:
+            f["severity"] = s
+            changed += 1
+    return changed
+
+
 def load_all(raw_dir):
     findings, sarif_runs, seen_tools = [], [], set()
 
@@ -2450,6 +2481,10 @@ def load_all(raw_dir):
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 findings.extend(parse_trufflehog(fh)); seen_tools.add("trufflehog")
 
+    n = apply_semgrep_platform_severity(findings, raw_dir)
+    if n:
+        print(f"  semgrep: {n} severities taken from the rules' own (Platform) severity",
+              file=sys.stderr)
     return findings, sarif_runs, sorted(seen_tools)
 
 
@@ -4846,6 +4881,655 @@ def fixplan_html(plan, meta):
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------------------
+# findings/adversarial-risks.md — the findings, grouped into risks, ready to edit
+# and to import into an Adversarial risk register.
+# ---------------------------------------------------------------------------
+# One finding is rarely one risk: forty advisories against one library are one
+# piece of work (upgrade it), a dozen string-built SQL queries are one fix. The
+# file groups the report's findings the way an analyst would file them, writes
+# every field a register needs — scoring included — and leaves the human a plain
+# text file to correct. The same file is what an agent with the Adversarial MCP
+# server reads to create the risks, so its layout is fixed and machine-checkable:
+# one YAML block of fields and one delimited description per risk.
+#
+# Grouping (documented in README.md, "Adversarial risk file"):
+#   secrets        every secrets finding, in one risk
+#   dependencies   one risk per library family (composer vendor / npm scope /
+#                  maven group) with at least RISK_PACKAGE_MIN findings; the rest
+#                  together in one "other libraries" risk
+#   code           one risk per weakness class (SQL injection, path traversal,
+#                  weak crypto, ...), or per rule when there is no CWE
+#   infrastructure one risk per technology (Docker/compose, Terraform, ...)
+# Licence findings are not risks and are left out.
+
+RISK_FILE = "adversarial-risks.md"
+RISK_FORMAT = "sastkit-adversarial-risks/1"
+RISK_PACKAGE_MIN = 3
+
+# RAMP exposure scale (config/sastkit.conf, SK_RISK_EXPOSURE).
+RISK_EXPOSURE = {"internet": 10, "customers": 8, "employees": 6, "privileged": 4, "isolated": 2}
+
+LOCKFILES = {"composer.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "gemfile.lock",
+             "poetry.lock", "pipfile.lock", "go.sum", "cargo.lock", "pom.xml", "gradle.lockfile",
+             "packages.lock.json", "requirements.txt", "uv.lock"}
+
+T1190 = "Initial Access - T1190: Exploit Public-Facing Application"
+T1552 = "Credential Access - T1552.001: Credentials in Files"
+T1110 = "Credential Access - T1110.002: Brute Force: Password Cracking"
+T1557 = "Credential Access - T1557: Adversary-in-the-Middle"
+T1611 = "Privilege Escalation - T1611: Escape to Host"
+
+# CWE classes whose exploitation is, by default, a serious step for an attacker.
+HIGH_IMPACT_CWES = {77, 78, 88, 89, 94, 95, 96, 98, 1336,           # injection
+                    287, 288, 289, 290, 306, 347, 862, 863, 285,    # authn / authz / signatures
+                    502, 915,                                        # deserialisation
+                    798, 259, 321}                                   # hard-coded credentials
+AUTH_CWES = {287, 288, 289, 290, 306, 347, 798, 259, 321, 522, 862, 863, 285}
+
+# weakness family index (CWE_FAMILIES) -> title, what it is, how to fix, MITRE,
+# (exposure, exploitability). Exposure "app" means "as exposed as the application"
+# (SK_RISK_EXPOSURE).
+RISK_FAMILIES = {
+    0: ("Injection risk: untrusted data reaching an interpreter or shell",
+        "Input can reach a command, code or template interpreter without being neutralised.",
+        ["Pass arguments as arrays/parameters instead of building command or code strings.",
+         "Validate input against an allow-list and avoid interpreters where possible."],
+        T1190, ("app", 0.6)),
+    1: ("Cross-site scripting: output not encoded",
+        "Data is written to a page without context-appropriate encoding.",
+        ["Encode output for its context (HTML, attribute, JS, URL).",
+         "Add a Content-Security-Policy as defence in depth."],
+        T1190, ("app", 0.6)),
+    2: ("Path traversal and unsafe file operations",
+        "A file path built from variable data reaches a file operation such as unlink() or fopen().",
+        ["Canonicalise the path and check it against an allowed base directory.",
+         "Never build paths from request data without validation."],
+        T1190, ("app", 0.6)),
+    3: ("SQL injection risk: queries built by string concatenation",
+        "SQL statements are assembled by concatenating non-literal values, which allows SQL "
+        "injection if any value is attacker-influenced.",
+        ["Use parameterised queries or prepared statements with bound parameters.",
+         "Allow-list identifiers (column and ORDER BY names) that cannot be bound."],
+        T1190, ("app", 0.6)),
+    4: ("Weak cryptography or hashing",
+        "A weak or broken algorithm (MD5, SHA-1, DES, weak randomness) is used where strength is needed.",
+        ["Use password_hash()/argon2id/bcrypt for passwords and AES-GCM/SHA-256+ elsewhere.",
+         "Migrate stored hashes on next login."],
+        T1110, ("employees", 0.6)),
+    5: ("Certificate or TLS validation weakness",
+        "Certificate or hostname validation is disabled or incomplete, allowing interception.",
+        ["Enable certificate and hostname verification everywhere."],
+        T1557, ("app", 0.6)),
+    6: ("Unsafe deserialization",
+        "Data that may be attacker-controlled is deserialised into objects, which can lead to "
+        "object injection and code execution.",
+        ["Do not deserialise untrusted data; use JSON, or restrict allowed classes."],
+        T1190, ("app", 0.6)),
+    7: ("Credential exposure in code",
+        "Credentials or secrets are exposed in code or logs.",
+        ["Remove the credential, rotate it and load it from a secret manager."],
+        T1552, ("employees", 0.8)),
+    8: ("Open redirect or server-side request forgery",
+        "A user-controlled URL decides where the application redirects or connects.",
+        ["Allow-list destinations; block private address ranges for server-side requests."],
+        T1190, ("app", 0.6)),
+    9: ("Information exposure",
+        "Internal details, debug output or sensitive data are exposed.",
+        ["Remove debug output and return generic errors to clients."],
+        T1190, ("app", 0.6)),
+    10: ("Missing or broken authorization",
+         "Access control decisions are missing or can be bypassed.",
+         ["Enforce authorization server-side on every request, deny by default."],
+         T1190, ("app", 0.6)),
+}
+
+
+def _cwe_num(cwe):
+    try:
+        return int(str(cwe).split("-")[1])
+    except (IndexError, ValueError):
+        return None
+
+
+def _cwe_nums(cwes):
+    return {n for n in (_cwe_num(c) for c in cwes) if n is not None}
+
+
+def _cwe_sorted(cwes):
+    return sorted(set(cwes), key=lambda c: (_cwe_num(c) is None, _cwe_num(c) or 0, str(c)))
+
+
+def _family_index(cwes):
+    for num in sorted(_cwe_nums(cwes)):
+        for idx, fam in enumerate(CWE_FAMILIES):
+            if num in fam:
+                return idx
+    return None
+
+
+def _rule_names(r):
+    return [str(x).split(":", 1)[-1] for x in (r.get("rules") or [])]
+
+
+def _advisory_packages(r):
+    """Library names a finding is about: structured when a tool gave them, else
+    parsed from a semgrep supply-chain advisory ("Affected versions of A and B are
+    vulnerable to ...")."""
+    pkg = (r.get("package") or {}).get("name")
+    if pkg:
+        return [pkg]
+    m = re.search(r"Affected versions of (.+?) (?:is|are) vulnerable", r.get("description") or "")
+    if not m:
+        return []
+    names = [n.strip() for n in re.split(r",\s*(?:and\s+)?|\s+and\s+", m.group(1)) if n.strip()]
+    meta = [n for n in names if n in ("symfony/symfony", "laravel/framework")]
+    real = [n for n in names if n not in meta]
+    return real or names
+
+
+def _pkg_family(name):
+    name = name.lstrip("@")
+    if "/" in name:
+        return name.split("/", 1)[0]
+    return re.split(r"[:.]", name)[0] if ":" in name else name
+
+
+def _is_dependency_finding(r):
+    if r.get("category") == "sca":
+        return True
+    if any(x.startswith("ssc-") for x in _rule_names(r)):
+        return True
+    return os.path.basename(r.get("file") or "").lower() in LOCKFILES and bool(_advisory_packages(r))
+
+
+def _is_secret_finding(r):
+    if r.get("category") == "secrets":
+        return True
+    if any(re.search(r"secret|credential|api[-_]?key|generic_(mysql|mongodb)|firebase-cloud", x, re.I)
+           for x in _rule_names(r)):
+        return True
+    return bool(_cwe_nums(r.get("cwe") or []) & {798, 259, 321})
+
+
+def _iac_technology(r):
+    base = os.path.basename(r.get("file") or "").lower()
+    rules = " ".join(_rule_names(r)).lower()
+    if base.startswith("dockerfile") or base.endswith(".dockerfile") or base.startswith("docker-compose") \
+            or "docker" in rules:
+        return "Docker and compose"
+    if base.endswith((".tf", ".tfvars")) or "terraform" in rules:
+        return "Terraform"
+    if "kubernetes" in rules or "k8s" in rules:
+        return "Kubernetes"
+    return "infrastructure"
+
+
+def risk_group_key(r):
+    """('secrets',) | ('deps', family) | ('iac', technology) | ('code', key) | None."""
+    if r.get("category") == "license":
+        return None
+    if _is_dependency_finding(r):
+        pk = _advisory_packages(r)
+        return ("deps", _pkg_family(pk[0]) if pk else "unknown")
+    if _is_secret_finding(r):
+        return ("secrets",)
+    if r.get("category") == "iac" or _iac_technology(r) != "infrastructure":
+        return ("iac", _iac_technology(r))
+    fam = _family_index(r.get("cwe") or [])
+    if fam is None and re.search(r"md5|sha1|weak[-_]?hash", " ".join(_rule_names(r)), re.I):
+        fam = 4                      # hash misuse (e.g. loose == on md5, CWE-697) is a weak-crypto finding
+    if fam is not None:
+        return ("code", f"fam{fam}")
+    nums = sorted(_cwe_nums(r.get("cwe") or []))
+    if nums:
+        return ("code", f"cwe{nums[0]}")
+    return ("code", "rule:" + (_rule_names(r) or [r.get("title", "")])[0])
+
+
+def group_findings_into_risks(results, package_min=RISK_PACKAGE_MIN, separate=()):
+    """Group report findings. Returns [{'kind', 'key', 'findings': [...]}], ordered by
+    worst severity, then size, then name — so the file is stable between runs."""
+    separate = {s.strip().lower() for s in separate if s.strip()}
+    buckets = defaultdict(list)
+    for r in results:
+        key = risk_group_key(r)
+        if key is not None:
+            buckets[key].append(r)
+    # small dependency families are folded into one "other libraries" risk
+    for key in [k for k in buckets if k[0] == "deps"]:
+        fam = key[1]
+        if len(buckets[key]) < package_min and fam.lower() not in separate and not any(
+                p.lower() in separate for r in buckets[key] for p in _advisory_packages(r)):
+            buckets[("deps", "*other*")].extend(buckets.pop(key))
+    groups = [{"kind": k[0], "key": k[1] if len(k) > 1 else "", "findings": fs}
+              for k, fs in buckets.items()]
+    for g in groups:
+        g["findings"].sort(key=lambda r: (SEV_RANK[r["severity"]], r.get("file") or "",
+                                          r.get("start_line") or 0, r.get("title") or ""))
+    groups.sort(key=lambda g: (min(SEV_RANK[r["severity"]] for r in g["findings"]),
+                               -len(g["findings"]), g["kind"], str(g["key"])))
+    return groups
+
+
+def _vtuple(text):
+    return tuple(int(x) for x in re.findall(r"\d+", text or ""))
+
+
+def _upgrade_target(current, fixes):
+    """The fixed version to recommend. A fix list covers many branches
+    ('5.4.52, 6.4.40, 7.4.12'); prefer the highest one on the version line in use."""
+    toks = [t.strip() for f in fixes for t in str(f).split(",") if t.strip()]
+    toks = [t for t in toks if _vtuple(t)]
+    if not toks:
+        return ""
+    cur = _vtuple(current)
+    for width in (2, 1):
+        same = [t for t in toks if cur and _vtuple(t)[:width] == cur[:width]]
+        if same:
+            return max(same, key=_vtuple)
+    return max(toks, key=_vtuple)
+
+
+def _first_sentence(text, limit=100):
+    text = re.sub(r"\s+", " ", (text or "").strip())
+    m = re.match(r"(.+?[.!?])(\s|$)", text)
+    s = m.group(1) if m else text
+    return s if len(s) <= limit else s[:limit - 1].rstrip() + "…"
+
+
+def _mitre_for(kind, r):
+    if kind == "secrets":
+        return T1552
+    if kind == "iac":
+        text = (r.get("title") or "").lower()
+        if "secret" in text:
+            return T1552
+        return T1611 if _iac_technology(r) == "Docker and compose" else ""
+    fam = _family_index(r.get("cwe") or [])
+    if fam is not None:
+        return RISK_FAMILIES[fam][3]
+    if "md5" in " ".join(_rule_names(r)).lower() or 697 in _cwe_nums(r.get("cwe") or []):
+        return T1110
+    return T1190
+
+
+def _likelihood_label(score):
+    for floor, label in ((8.5, "Imminent"), (6.5, "Probable"), (4.5, "Possible"), (2.5, "Unlikely")):
+        if score >= floor:
+            return label
+    return "Remote"
+
+
+def _cap(word):
+    return word[:1].upper() + word[1:]
+
+
+def _risk_profile(g, cfg):
+    """Title, summary, remediation, scoring and metadata for one group."""
+    kind, key, fs = g["kind"], g["key"], g["findings"]
+    cwes = _cwe_sorted([c for r in fs for c in (r.get("cwe") or [])])
+    nums = _cwe_nums(cwes)
+    worst = min((r["severity"] for r in fs), key=lambda s: SEV_RANK[s])
+    exposure_name = cfg["exposure"]
+    app_exposure = RISK_EXPOSURE[exposure_name]
+    remediation, explain = [], ""
+
+    if kind == "secrets":
+        files = sorted({r.get("file") for r in fs if r.get("file")})
+        shown = ", ".join(files[:4]) + (f" and {len(files) - 4} more" if len(files) > 4 else "")
+        title = "Hardcoded secrets in repository" + (f" ({shown})" if len(files) <= 4 and files else "")
+        summary = ("Credentials, keys, tokens or connection strings are committed to the repository"
+                   + (f" in {shown}" if shown else "") + ". Anyone with repository access can read them, "
+                   "and git history keeps them after removal. Secret values are intentionally NOT "
+                   "reproduced here. Treat each one as live until verified and rotated.")
+        remediation = ["Rotate every real credential found here.",
+                       "Remove the secrets from the repository and from git history.",
+                       "Load secrets from a secret manager or the environment at deploy time.",
+                       "Add pre-commit and CI secret scanning."]
+        exp_name, exploit, exp_word = "employees", 0.8, "POC"
+        mitre, rtype = T1552, "Code"
+        impact = "High"
+        impact_why = ("valid credentials are a stepping stone to data stores and cloud services "
+                      "(RAMP Sensitive Data Exposure default 6, raised because credentials are involved)")
+    elif kind == "deps":
+        fixes = defaultdict(list)
+        versions, names = {}, set()
+        for r in fs:
+            for p in _advisory_packages(r):
+                names.add(p)
+            pk = r.get("package") or {}
+            if pk.get("name"):
+                versions[pk["name"]] = pk.get("version", "")
+                if r.get("fix"):
+                    fixes[pk["name"]].append(r["fix"])
+        names = sorted(names)
+        if key == "*other*":
+            lst = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+            title = f"Other vulnerable third-party libraries ({lst})"
+        elif len(names) == 1:
+            title = f"Vulnerable {names[0]}" + (f" {versions[names[0]].lstrip('v')}" if versions.get(names[0]) else "")
+        else:
+            title = f"Vulnerable {key}/* components"
+        summary = (f"The lockfile pins {len(names)} librar{'y' if len(names) == 1 else 'ies'} "
+                   f"({', '.join(names[:8])}{'…' if len(names) > 8 else ''}) with known vulnerabilities. "
+                   "Whether each is reachable depends on how the application uses the library.")
+        for name in sorted(fixes):
+            tgt = _upgrade_target(versions.get(name, ""), fixes[name])
+            if tgt:
+                cur = versions.get(name, "").lstrip("v")
+                remediation.append(f"Upgrade {name}{' ' + cur if cur else ''} to {tgt} or later.")
+        remediation += ["Run the package manager's audit (for example `composer audit`) after upgrading.",
+                        "Keep development-only packages out of production images."]
+        exp_name, exploit, exp_word = "app", 0.6, "Theoretical"
+        mitre, rtype = T1190, "Vulnerability"
+        high = nums & HIGH_IMPACT_CWES
+        impact = "High" if high else ("Medium" if worst in ("critical", "high", "medium") else "Low")
+        impact_why = ("the findings include " + ", ".join(f"CWE-{n}" for n in sorted(high)) +
+                      " (injection, authentication/authorization or deserialization classes)"
+                      if high else "denial-of-service and information-exposure class issues; exploitation depends on call sites")
+    elif kind == "iac":
+        title = f"Insecure {key} configuration"
+        summary = (f"{key} build or deployment files are configured in ways that weaken isolation "
+                   "or leak secrets (for example running as root, outdated base images, secrets in "
+                   "build arguments), increasing the impact of any application compromise.")
+        remediation = ["Run containers as a non-root user (USER instruction).",
+                       "Use current, patched base images and pin them.",
+                       "Pass secrets with build secrets or runtime configuration, never build args or ENV.",
+                       "Set security_opt no-new-privileges:true and add health checks."]
+        exp_name, exploit, exp_word = "employees", 0.6, "Theoretical"
+        mitre, rtype = (T1611 if key == "Docker and compose" else ""), "Configuration"
+        impact = "Medium"
+        impact_why = "privilege escalation, host escape or secret leakage after an initial foothold"
+    else:
+        fam = int(key[3:]) if key.startswith("fam") else None
+        impact_why_override = ""
+        if fam is not None:
+            title, summary, remediation, mitre, (exp_name, exploit) = RISK_FAMILIES[fam]
+            remediation = list(remediation)
+        else:
+            title = _first_sentence(fs[0].get("description") or fs[0].get("title"), 90).rstrip(".")
+            summary = (fs[0].get("description") or fs[0]["title"]).strip()
+            remediation = ["Review each location below and apply the fix described by the rule."]
+            mitre, (exp_name, exploit) = _mitre_for("code", fs[0]), ("app", 0.6)
+        exp_word = {0.8: "POC", 0.6: "Theoretical", 1.0: "ITW", 0.2: "Conceptual"}[exploit]
+        rtype = "Code"
+        high = nums & HIGH_IMPACT_CWES
+        if fam == 4:
+            impact_why_override = ("weak hashing or comparison of credentials allows cracking of leaked "
+                                   "hashes and, with loose comparison, possible authentication bypass")
+        impact = "High" if (high or fam in (4,)) else ("Medium" if worst in ("critical", "high", "medium") else "Low")
+        impact_why = (impact_why_override if fam == 4 else
+                      ("the weakness class (" + ", ".join(f"CWE-{n}" for n in sorted(nums)) + ") can give an attacker "
+                       "data access or control" if impact == "High"
+                       else "limited direct impact; relevant mainly when chained with other weaknesses"))
+
+    exposure_val = app_exposure if exp_name == "app" else RISK_EXPOSURE[exp_name]
+    exposure_label = exposure_name if exp_name == "app" else exp_name
+    score = exposure_val * exploit
+    likelihood = _likelihood_label(score)
+    like_why = (f"exposure {_cap(exposure_label)} ({exposure_val}) x exploitability {exp_word} ({exploit}) "
+                f"= {score:g}; reachability has not been verified")
+    fraud = kind == "secrets" or bool(nums & AUTH_CWES)
+    objectives = [("Data Disclosure", "Substantial"), ("Sabotage", "Moderate")] + \
+                 ([("Fraud", "Moderate")] if fraud else [])
+    return {"title": title, "summary": summary, "remediation": remediation, "type": rtype,
+            "worst": worst, "likelihood": likelihood, "impact": impact,
+            "likelihood_why": like_why, "impact_why": impact_why, "mitre": mitre,
+            "cwes": cwes, "objectives": objectives,
+            "source": "Appsec: SCA" if kind == "deps" else "Appsec: SAST"}
+
+
+def _finding_lines(kind, r):
+    sev = _cap(r["severity"])
+    pk = r.get("package") or {}
+    title = r.get("title") or ""
+    if len(title) > 110:
+        names = _advisory_packages(r)
+        title = ("Advisory: " + ", ".join(names)) if (_is_dependency_finding(r) and names) \
+            else (_rule_names(r) or [title])[0]
+    loc = r.get("file") or ""
+    if loc and r.get("start_line"):
+        loc += f":{r['start_line']}"
+    problem = re.sub(r"\s+", " ", (r.get("description") or title).strip())
+    if len(problem) > 1200:
+        problem = problem[:1199].rstrip() + "…"
+    out = [f"{{n}}. **[{sev}] {title}**", f"   - Problem: {problem}"]
+    out.append(f"   - Location: `{loc}`" if loc else "   - Location: n/a")
+    if pk.get("name"):
+        fix = f" (fixed in {r['fix']})" if r.get("fix") else ""
+        version = f" {pk['version']}" if pk.get("version") else ""
+        out.append(f"   - Package: {pk['name']}{version}{fix}")
+    ids = list(r.get("cve") or []) + list(r.get("ghsa") or [])
+    if ids:
+        out.append(f"   - Advisories: {', '.join(ids)}")
+    mitre = _mitre_for(kind, r)
+    out.append(f"   - CWE: {', '.join(_cwe_sorted(r.get('cwe') or [])) or 'n/a'}")
+    if mitre:
+        out.append(f"   - MITRE ATT&CK: {mitre}")
+    tools = [t for t in r.get("tools") or [] if t != CLAUDE]
+    out.append(f"   - Detected by: {', '.join(tools) or 'n/a'} "
+               f"(scanner confidence {r.get('confidence', 0)}%, {r.get('corroboration', 1)} independent tool"
+               f"{'s' if r.get('corroboration', 1) != 1 else ''})")
+    if r.get("severity_disagreement"):
+        out.append(f"   - Severity per tools: {', '.join(r['severity_disagreement'])}")
+    rules = [x for x in (r.get("rules") or [])]
+    if rules:
+        out.append(f"   - Rules: {', '.join(rules[:6])}{' …' if len(rules) > 6 else ''}")
+    return out
+
+
+def _risk_description(g, prof, summary, cfg):
+    fs = g["findings"]
+    counts = defaultdict(int)
+    for r in fs:
+        counts[r["severity"]] += 1
+    sevs = ", ".join(f"{counts[s]} {s}" for s in SEVERITIES if counts[s])
+    scanners = sorted({t for r in fs for t in (r.get("tools") or []) if t != CLAUDE})
+    L = [prof["summary"], "", "**Details**",
+         f"- Repository: {summary['subject']}",
+         f"- Scan: {summary.get('scan_started_at') or summary.get('generated_at')} "
+         f"({summary['kit']}, report generated {summary['generated_at']})",
+         f"- Scanners: {', '.join(scanners)}",
+         f"- Findings: {len(fs)} ({sevs})"]
+    if prof["mitre"]:
+        L.append(f"- MITRE ATT&CK: {prof['mitre']}")
+    L.append(f"- CWE: {', '.join(prof['cwes']) or 'n/a'}")
+    L += ["", "**Scoring**",
+          f"- Likelihood: {prof['likelihood']} - {prof['likelihood_why']}",
+          f"- Impact: {prof['impact']} - {prof['impact_why']}",
+          f"- Initially reported urgency: {_cap(prof['worst'])} (highest scanner severity)",
+          "", "**Remediation**"]
+    L += [f"- {x}" for x in prof["remediation"]]
+    L += ["", "**Findings**"]
+    for n, r in enumerate(fs, 1):
+        L += [line.replace("{n}", str(n), 1) for line in _finding_lines(g["kind"], r)]
+        L.append("")
+    return "\n".join(L).rstrip() + "\n"
+
+
+def _yq(value):
+    """A YAML double-quoted scalar. JSON strings are valid YAML, which keeps the
+    blocks parseable whatever a title or reasoning contains."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def build_risk_records(summary, results, cfg):
+    groups = group_findings_into_risks(results, cfg["package_min"], cfg["separate"])
+    prefix = cfg["prefix"] or summary["subject"]
+    date = ((summary.get("scan_started_at") or summary.get("generated_at") or "")[:10])
+    tags = list(cfg["tags"])
+    records = []
+    for g in groups:
+        prof = _risk_profile(g, cfg)
+        rtags = list(tags)
+        if g["kind"] != "deps" and cfg["sast_tag"] and cfg["sast_tag"] not in rtags:
+            rtags.append(cfg["sast_tag"])
+        if prof["mitre"] and prof["mitre"] not in rtags:
+            rtags.append(prof["mitre"])
+        for r in g["findings"]:
+            extra = _mitre_for(g["kind"], r)
+            if extra and extra not in rtags:
+                rtags.append(extra)
+        counts = {s: sum(1 for r in g["findings"] if r["severity"] == s) for s in SEVERITIES}
+        records.append({
+            "group": g, "prof": prof,
+            "fields": {
+                "import": "yes", "adversarial_id": "",
+                "title": f"{prefix} – {prof['title']}",
+                "type": prof["type"], "source": prof["source"], "status": cfg["status"],
+                "assigned_to": cfg["assignee"], "discovered_date": date,
+                "initially_reported_urgency": _cap(prof["worst"]),
+                "likelihood": prof["likelihood"], "impact": prof["impact"],
+                "likelihood_reasoning": prof["likelihood_why"][:1].upper() + prof["likelihood_why"][1:] + ".",
+                "impact_reasoning": prof["impact_why"][:1].upper() + prof["impact_why"][1:] + ".",
+                "tags": rtags, "threat_objectives": prof["objectives"],
+            },
+            "counts": counts,
+            "description": _risk_description(g, prof, summary, cfg),
+        })
+    return records
+
+
+def _yaml_block(rec):
+    f = rec["fields"]
+    lines = ["```yaml"]
+    for k in ("import", "adversarial_id", "title", "type", "source", "status", "assigned_to",
+              "discovered_date", "initially_reported_urgency", "likelihood", "impact",
+              "likelihood_reasoning", "impact_reasoning"):
+        v = f[k]
+        lines.append(f"{k}: {v}" if k == "import" else f"{k}: {_yq(v)}")
+    lines.append("tags: [" + ", ".join(_yq(t) for t in f["tags"]) + "]")
+    lines.append("threat_objectives:")
+    for name, rel in f["threat_objectives"]:
+        lines.append(f"  - {{threat_objective: {_yq(name)}, relevance: {_yq(rel)}}}")
+    lines.append("```")
+    return "\n".join(lines)
+
+
+def write_risk_import(path, summary, results, cfg):
+    """Write findings/adversarial-risks.md. See the block comment above."""
+    records = build_risk_records(summary, results, cfg)
+    skipped_licence = 0
+    total = sum(len(r["group"]["findings"]) for r in records)
+    A = []
+    a = A.append
+    a(f"# Adversarial risk import — {summary['subject']}")
+    a("")
+    a(f"<!-- format: {RISK_FORMAT} -->")
+    a("")
+    a(f"Generated by {summary['kit']} on {summary['generated_at']} from the scan of "
+      f"{summary.get('scan_started_at') or 'an earlier run'}. "
+      f"**{len(records)} risks** group **{total} findings**. "
+      "The file is rewritten on every `sastkit scan` and `sastkit report`: copy it elsewhere "
+      "before editing if you want to keep your changes.")
+    a("")
+    notice = filter_notice(summary)
+    if notice:
+        a(f"> {notice}")
+        a("")
+    a("## How to edit")
+    a("")
+    a("- Change any value in a risk's `yaml` block or its description; keep the structure.")
+    a("- `import: no` leaves a risk out. Delete a risk section to drop it for good.")
+    a("- Values with colons must stay in double quotes.")
+    a("- Likelihood and impact are proposals from the scanner output, not a triage. "
+      "Correct them, and the reasoning beside them, before importing.")
+    a("- `adversarial_id` is empty until the risk is imported. If it is filled in, the risk "
+      "already exists and must not be created again.")
+    a("")
+    a("## Instructions for the importer (Adversarial MCP server)")
+    a("")
+    a("1. Read the whole file first and tell the user what you are about to create: one line per "
+      "risk with title, type, likelihood/impact and tag list. Create nothing until they confirm.")
+    a("2. Call `list_risk_sources`, `list_tags` and `list_users` once. Every `source` and `type` "
+      "must be valid. Tags that do not exist must be created with `create_tag` first. Never "
+      "invent a tag.")
+    a("3. For each risk with `import: yes` and an empty `adversarial_id`, call `create_risk` with: "
+      "`title`, `type`, `source`, `status`, `assigned_to` (omit when empty), `discovered_date`, "
+      "`initially_reported_urgency`, `likelihood`, `impact`, `likelihood_reasoning`, "
+      "`impact_reasoning`, `tags`, `threat_objectives` (each with its relevance), and "
+      "`description` = the text between the `description:start` and `description:end` markers, "
+      "exactly as written, line breaks and lists included.")
+    a("4. Do not pass `urgency` or `due_date`; the platform computes them.")
+    a("5. After each successful create, write the returned id (`RSK-…`) into that risk's "
+      "`adversarial_id` field in this file.")
+    a("6. Finish with `list_risks` filtered on the first tag and report any mismatch.")
+    a("")
+    a("## Allowed values")
+    a("")
+    a("| Field | Values |")
+    a("|---|---|")
+    a("| type | Code, Configuration, Control Deficiency, Policy, Procedural, Vulnerability, Third-party |")
+    a("| likelihood | Remote, Unlikely, Possible, Probable, Imminent |")
+    a("| impact | Very Low, Low, Medium, High, Severe |")
+    a("| initially_reported_urgency | Info, Low, Medium, High, Critical |")
+    a("| status | New, Urgency Proposed, Remediation, Closure Proposed, Closed |")
+    a("| relevance | Moderate, Substantial |")
+    a("")
+    a("## Settings used")
+    a("")
+    a(f"- Title prefix: `{cfg['prefix'] or summary['subject']}`")
+    a(f"- Tags on every risk: {', '.join(f'`{t}`' for t in cfg['tags']) or 'none'}")
+    a(f"- Assignee: {cfg['assignee'] or 'none (left unassigned)'}")
+    a(f"- Assumed exposure of the application: `{cfg['exposure']}`")
+    a(f"- Library families with fewer than {cfg['package_min']} findings are merged into one risk")
+    a("- Licence findings are not risks and are not included")
+    a("")
+    if not records:
+        a("## Risks")
+        a("")
+        a("No findings to import at the current reporting level.")
+        a("")
+    for i, rec in enumerate(records, 1):
+        counts = ", ".join(f"{n} {s}" for s, n in rec["counts"].items() if n)
+        a("---")
+        a("")
+        a(f"## Risk {i} of {len(records)}: {rec['prof']['title']}")
+        a("")
+        a(f"{len(rec['group']['findings'])} findings ({counts})")
+        a("")
+        a(_yaml_block(rec))
+        a("")
+        a("<!-- description:start -->")
+        a(rec["description"].rstrip())
+        a("<!-- description:end -->")
+        a("")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(A))
+
+
+def risk_config_from_args(args, subject):
+    exposure = (args.risk_exposure or "internet").strip().lower()
+    if exposure not in RISK_EXPOSURE:
+        raise ValueError(f"--risk-exposure must be one of: {', '.join(RISK_EXPOSURE)}")
+    split = lambda v: [x.strip() for x in (v or "").split(",") if x.strip()]
+    return {"prefix": (args.risk_title_prefix or "").strip(),
+            "tags": split(args.risk_tags),
+            "assignee": (args.risk_assignee or "").strip(),
+            "status": (args.risk_status or "New").strip(),
+            "exposure": exposure,
+            "sast_tag": (args.risk_sast_tag or "").strip(),
+            "package_min": max(1, args.risk_package_min),
+            "separate": split(args.risk_separate_packages)}
+
+
+def parse_tool_min_confidence(spec):
+    """'semgrep=40,hadolint=60' -> {'semgrep': 40, 'hadolint': 60}. Bad pairs are
+    reported and ignored, so a typo costs one override, not the whole scan."""
+    out = {}
+    for pair in re.split(r"[,\s]+", (spec or "").strip()):
+        if not pair:
+            continue
+        name, _, val = pair.partition("=")
+        name = name.strip().lower()
+        if name and val.strip().isdigit():
+            out[name] = int(val)
+        else:
+            warn(f"ignoring malformed per-tool min-confidence {pair!r} (expected tool=N)")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Aggregate sastkit or dastkit tool output into one report set")
@@ -4854,6 +5538,11 @@ def main():
                     choices=["none"] + SEVERITIES, help="exit 2 at or above this severity")
     ap.add_argument("--min-confidence", type=int, default=0,
                     help="drop single-source findings scoring below this")
+    ap.add_argument("--tool-min-confidence", default="",
+                    help="per-tool overrides of --min-confidence for findings only "
+                         "that tool reported, as tool=N pairs separated by commas "
+                         "or spaces (e.g. semgrep=40,hadolint=60); 0 keeps all of "
+                         "that tool's findings")
     ap.add_argument("--severities", default="all",
                     help="report only these severities (comma or space separated, "
                          "or 'all'); --fail-on still sees every finding")
@@ -4883,9 +5572,27 @@ def main():
     ap.add_argument("--reveal-chars", type=int, default=DEFAULT_REVEAL,
                     help="characters left visible at each end of a masked value "
                          "(0 hides it all; never more than 1/10 of the value per side)")
+    ap.add_argument("--risk-title-prefix", default="",
+                    help="text put before every title in findings/adversarial-risks.md "
+                         "(default: the repository name)")
+    ap.add_argument("--risk-tags", default="",
+                    help="comma-separated tags for every risk in adversarial-risks.md")
+    ap.add_argument("--risk-assignee", default="",
+                    help="assignee (name, email or id) written to every risk")
+    ap.add_argument("--risk-status", default="New", help="initial status of each risk")
+    ap.add_argument("--risk-exposure", default="internet",
+                    help="how exposed the application is: internet, customers, employees, "
+                         "privileged, isolated (drives the proposed likelihood)")
+    ap.add_argument("--risk-sast-tag", default="SAST",
+                    help="tag added to code, secrets and infrastructure risks (empty: none)")
+    ap.add_argument("--risk-package-min", type=int, default=RISK_PACKAGE_MIN,
+                    help="library families with fewer findings share one 'other libraries' risk")
+    ap.add_argument("--risk-separate-packages", default="",
+                    help="comma-separated library families or packages that always get a risk of their own")
     args = ap.parse_args()
     try:
         reported = parse_severities(args.severities)
+        risk_cfg = risk_config_from_args(args, "")
     except ValueError as exc:
         ap.error(str(exc))
 
@@ -4938,10 +5645,22 @@ def main():
     results = [merge_cluster(c) for c in clusters]
     dedupe_ids(results)
 
-    if args.min_confidence > 0:
+    tool_min = parse_tool_min_confidence(args.tool_min_confidence)
+    if args.min_confidence > 0 or tool_min:
         before = len(results)
-        results = [r for r in results
-                   if r["corroboration"] >= 2 or r["confidence"] >= args.min_confidence]
+
+        def _keep(r):
+            # Corroborated findings are never filtered. A single-source finding
+            # is held to its tool's own threshold when one is set, else the
+            # global one.
+            if r["corroboration"] >= 2:
+                return True
+            tools = r.get("tools") or []
+            floor = tool_min.get(tools[0], args.min_confidence) if len(tools) == 1 \
+                else args.min_confidence
+            return floor <= 0 or r["confidence"] >= floor
+
+        results = [r for r in results if _keep(r)]
         if before != len(results):
             print(f"  suppressed {before - len(results)} low-confidence single-source findings",
                   file=sys.stderr)
@@ -5057,6 +5776,13 @@ def main():
             json.dump({"$schema": "https://json.schemastore.org/sarif-2.1.0.json",
                        "version": "2.1.0", "runs": sarif_runs}, fh, indent=1)
     write_markdown(os.path.join(fdir, "summary.md"), summary, results)
+    if kit == "sastkit":
+        # Always written, with no switch: it is one more view of the same findings.
+        # A failure here must not cost the reader the reports they asked for.
+        try:
+            write_risk_import(os.path.join(fdir, RISK_FILE), summary, results, risk_cfg)
+        except Exception as exc:                      # noqa: BLE001
+            warn(f"could not write {RISK_FILE}: {exc}")
     write_html(os.path.join(args.results, "report.html"), summary, results)
     write_printable_html(os.path.join(args.results, "report-printable.html"),
                          summary, results)

@@ -582,3 +582,57 @@ def test_a_captured_response_cannot_end_the_interactive_script(run):
     body = page[page.index("<script>") + len("<script>"):page.index("</script>")]
     for hazard in ("<!--", "<script", "</script"):
         assert hazard not in body, f"{hazard!r} reaches the page unescaped"
+
+
+def _single_source_tools(out):
+    return {f["tools"][0] for f in _json(out / "findings" / "findings.json")["findings"]
+            if f["corroboration"] < 2}
+
+
+def test_a_per_tool_threshold_overrides_the_global_one_for_that_tool_only(run):
+    _rc, out = run("--min-confidence", "0")
+    present = _single_source_tools(out)
+    assert present, "the fixtures need a single-source finding for this test"
+    victim = sorted(present)[0]
+    _rc, out = run("--min-confidence", "0", "--tool-min-confidence", f"{victim}=100")
+    left = _single_source_tools(out)
+    assert victim not in left
+    assert present - {victim} <= left
+
+
+def test_a_per_tool_zero_keeps_that_tools_findings_under_a_high_global(run):
+    _rc, out = run("--min-confidence", "0")
+    present = _single_source_tools(out)
+    victim = sorted(present)[0]
+    _rc, out = run("--min-confidence", "100", "--tool-min-confidence", f"{victim}=0")
+    assert victim in _single_source_tools(out)
+
+
+def test_malformed_per_tool_thresholds_are_ignored(ag):
+    assert ag.parse_tool_min_confidence("semgrep=40, Hadolint=60 bogus x=y") == \
+        {"semgrep": 40, "hadolint": 60}
+
+
+def test_semgrep_severity_comes_from_the_rules_own_severity(ag, tmp_path):
+    """SARIF folds critical and error into "error"; semgrep.json keeps them apart."""
+    sarif = {"runs": [{"tool": {"driver": {"name": "Semgrep", "rules": [
+        {"id": "r.crit", "defaultConfiguration": {"level": "error"}},
+        {"id": "r.err", "defaultConfiguration": {"level": "error"}},
+        {"id": "r.warn", "defaultConfiguration": {"level": "warning"}}]}},
+        "results": [
+            {"ruleId": rid, "message": {"text": "m"}, "locations": [{"physicalLocation": {
+                "artifactLocation": {"uri": "src/A.java"}, "region": {"startLine": line}}}]}
+            for rid, line in (("r.crit", 1), ("r.err", 2), ("r.warn", 3))]}]}
+    (tmp_path / "semgrep.sarif").write_text(json.dumps(sarif))
+    before, _runs, _seen = ag.load_all(str(tmp_path))
+    assert [f["severity"] for f in before] == ["high", "high", "medium"]
+
+    (tmp_path / "semgrep.json").write_text(json.dumps({"results": [
+        {"check_id": "r.crit", "path": "/src/src/A.java", "start": {"line": 1},
+         "extra": {"severity": "CRITICAL"}},
+        {"check_id": "r.err", "path": "src/A.java", "start": {"line": 2},
+         "extra": {"severity": "ERROR"}},
+        {"check_id": "r.warn", "path": "src/A.java", "start": {"line": 3},
+         "extra": {"severity": "INFO"}}]}))
+    after, _runs, _seen = ag.load_all(str(tmp_path))
+    assert [f["severity"] for f in after] == ["critical", "high", "low"]

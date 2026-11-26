@@ -218,6 +218,33 @@ assert_contains "$(cat "$STUB_LOG")" "$WORK/repo:/src:ro" \
 assert_contains "$(cat "$STUB_LOG")" "--severities critical high medium low info" \
   "every severity is reported unless the config says otherwise"
 
+# findings/adversarial-risks.md: --risk-* flags reach the aggregator, and a flag
+# outranks the environment (which stands in for the config files here).
+: > "$STUB_LOG"
+SK_RISK_TAGS="from-env" SK_RISK_ASSIGNEE="env@example.com" \
+  sk_report my-scan --risk-tags "Team A,Q4" --risk-title-prefix "Acme-Shop" \
+                    --risk-exposure employees --risk-separate-packages firebase >/dev/null
+log="$(cat "$STUB_LOG")"
+assert_contains "$log" "--risk-tags Team A,Q4" "--risk-tags reaches the aggregator"
+assert_contains "$log" "--risk-title-prefix Acme-Shop" "--risk-title-prefix reaches the aggregator"
+assert_contains "$log" "--risk-exposure employees" "--risk-exposure reaches the aggregator"
+assert_contains "$log" "--risk-separate-packages firebase" "--risk-separate-packages reaches the aggregator"
+assert_contains "$log" "--risk-assignee env@example.com" "a setting without a flag keeps its configured value"
+assert_not_contains "$log" "from-env" "a flag outranks the same setting from the environment"
+
+: > "$STUB_LOG"
+SK_RISK_TAGS="from-env" sk_report my-scan --risk-tags "" >/dev/null
+assert_not_contains "$(cat "$STUB_LOG")" "from-env" "an empty --risk-tags clears a configured tag list"
+
+: > "$STUB_LOG"
+sk_report my-scan >/dev/null
+assert_contains "$(cat "$STUB_LOG")" "--risk-exposure internet" \
+  "with no flag and no config the documented defaults are passed"
+assert_contains "$(sk_report my-scan --risk-exposure everywhere)" "SK_RISK_EXPOSURE must be one of" \
+  "an unknown exposure is refused before the aggregator runs"
+assert_contains "$(sk_report my-scan --risk-nonsense x)" "unknown option: --risk-nonsense" \
+  "an unknown --risk-* flag is refused"
+
 sk_report my-scan --severity critical,high >/dev/null
 assert_contains "$(cat "$STUB_LOG")" "--severities critical high" \
   "--severity narrows what the aggregator is asked to report"

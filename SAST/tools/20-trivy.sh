@@ -34,15 +34,53 @@ tool_run() {
   local dbflags=""
   [ "${SK_OFFLINE:-0}" = "1" ] && dbflags="--skip-db-update --skip-java-db-update --offline-scan"
 
+  # Maven. Trivy resolves a pom.xml's dependencies from $HOME/.m2/repository and,
+  # for anything missing, from Maven Central. The container's HOME is a fresh
+  # tmpfs, so every scan started with an empty repository and downloaded the
+  # whole tree again; Maven Central answers that with 429 and a 30 minute block,
+  # and Trivy then aborts. Mount the operator's own repository read-only and
+  # point HOME at it. SK_MAVEN_REPO: a directory, "none" to switch this off, or
+  # empty to use ~/.m2/repository when it exists.
+  local mvn="${SK_MAVEN_REPO:-}"
+  [ -n "$mvn" ] || mvn="${HOME:-}/.m2/repository"
+  if [ "$mvn" != "none" ] && [ -d "$mvn" ]; then
+    case "$mvn" in
+      *[[:space:]]*) warn "trivy: SK_MAVEN_REPO '$mvn' contains a space and cannot be mounted; Maven dependencies will be downloaded" ;;
+      *)
+        SK_EXTRA_MOUNTS="${SK_EXTRA_MOUNTS:-} $mvn:/mvnhome/.m2/repository:ro"
+        SK_ENV_ARGS="${SK_ENV_ARGS:-} HOME=/mvnhome"
+        export SK_EXTRA_MOUNTS SK_ENV_ARGS
+        step "trivy: using the Maven repository at $mvn" ;;
+    esac
+  fi
+
   # JSON rather than SARIF: Trivy's SARIF flattens away the package/version/
   # fixed-version triple that the SCA half of the report is built on.
-  # shellcheck disable=SC2086
-  sk_docker_run "$SK_CN" "$tool_net" "$cache" /cache "$tool_image" \
-    --cache-dir /cache \
-    fs /src \
-      --scanners "${SK_TRIVY_SCANNERS:-vuln,secret,misconfig,license}" \
-      --format json --output /out/trivy.json \
-      --exit-code 0 --quiet --no-progress \
-      $dbflags $skips \
-      "${ign[@]+"${ign[@]}"}"
+  _trivy_fs() {
+    # shellcheck disable=SC2086
+    sk_docker_run "$SK_CN" "$tool_net" "$cache" /cache "$tool_image" \
+      --cache-dir /cache \
+      fs /src \
+        --scanners "${SK_TRIVY_SCANNERS:-vuln,secret,misconfig,license}" \
+        --format json --output /out/trivy.json \
+        --exit-code 0 --quiet --no-progress \
+        $dbflags "$@" $skips \
+        "${ign[@]+"${ign[@]}"}"
+  }
+
+  # A fatal Maven resolution error (Maven Central throttling the IP, a proxy in
+  # the way, a dependency that cannot be fetched) used to cost the whole Trivy
+  # result: no CVEs, secrets, misconfiguration or licences. Retry once without
+  # remote Maven lookups, so everything Trivy can resolve from the local
+  # repository, and every non-Java finding, is still reported.
+  local rc=0
+  _trivy_fs || rc=$?
+  if [ "$rc" -ne 0 ] && [ ! -s "$SK_RAW/trivy.json" ] \
+     && grep -qi "maven" "$SK_RAW/.$tool_id.log" 2>/dev/null; then
+    : > "$SK_RAW/.$tool_id.log"
+    warn "trivy: Maven dependency resolution failed; retrying without remote Maven lookups (Java dependencies not in the local Maven repository will be missing from Trivy's result — Grype and OSV still cover them)"
+    rc=0
+    _trivy_fs --offline-scan || rc=$?
+  fi
+  return "$rc"
 }

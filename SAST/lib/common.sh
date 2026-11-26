@@ -469,6 +469,15 @@ sk_docker_run() {
   # than the tool.
   [ -n "${SK_ENTRYPOINT:-}" ] && args+=(--entrypoint "$SK_ENTRYPOINT")
 
+  # Tools may export SK_EXTRA_MOUNTS="host:container:ro host2:container2:ro" for
+  # bind mounts beyond the repository, results and cache volume (a read-only
+  # Maven repository for Trivy, say). Entries are split on whitespace, so a host
+  # path containing a space cannot be mounted this way; the tool must skip it.
+  local mnt
+  for mnt in ${SK_EXTRA_MOUNTS:-}; do
+    args+=(-v "$mnt")
+  done
+
   # Likewise SK_RUN_USER, for an image that drops to an unprivileged user the
   # results mount is not writable by. Capabilities are still all dropped.
   [ -n "${SK_RUN_USER:-}" ] && args+=(--user "$SK_RUN_USER")
@@ -477,6 +486,23 @@ sk_docker_run() {
 
   debug "docker ${args[*]}"
   docker "${args[@]}"
+}
+
+# Memory Docker has to hand out, in GB: the host's RAM on Linux, the VM's on
+# macOS. Empty when it cannot be told.
+sk_docker_mem_gb() {
+  docker info --format '{{.MemTotal}}' 2>/dev/null \
+    | awk '$1 ~ /^[0-9]+$/ && $1 > 0 {printf "%.1f", $1 / 1073741824}'
+}
+
+# Run ids of other sastkit scans that have tool containers running right now,
+# one per line. Containers are named sastkit-<run-id>-<tool>; our own run id is
+# left out. Scans share the Docker host's RAM, and a Pro-engine semgrep alone can
+# use all of SK_MEMORY, so two at once can exhaust a small host.
+sk_other_scans_running() {
+  docker ps --filter "name=sastkit-" --format '{{.Names}}' 2>/dev/null \
+    | sed -n 's/^sastkit-\([0-9][0-9]*\)-.*/\1/p' \
+    | grep -vx "${SK_RUN_ID:-none}" | sort -u
 }
 
 # Run a command with a wall-clock limit. macOS has no coreutils `timeout`, and
@@ -589,6 +615,36 @@ sk_check_gate_and_severities() {
   export SK_REPORT_SEVERITIES
 }
 
+# --risk-* flags of `scan` and `report` -> the SK_RISK_* setting each one sets.
+# The caller collects "SETTING=value" lines in cli_risk while it parses its
+# arguments and applies them with sk_apply_cli_risk once the config files have
+# loaded, so a flag outranks the global config, the repository's config and the
+# environment — like every other flag. An empty value is a value: it clears a
+# tag list or an assignee that the config set.
+sk_risk_flag_var() {
+  case "$1" in
+    --risk-title-prefix)        printf 'SK_RISK_TITLE_PREFIX' ;;
+    --risk-tags)                printf 'SK_RISK_TAGS' ;;
+    --risk-assignee)            printf 'SK_RISK_ASSIGNEE' ;;
+    --risk-status)              printf 'SK_RISK_STATUS' ;;
+    --risk-exposure)            printf 'SK_RISK_EXPOSURE' ;;
+    --risk-sast-tag)            printf 'SK_RISK_SAST_TAG' ;;
+    --risk-package-min)         printf 'SK_RISK_PACKAGE_MIN' ;;
+    --risk-separate-packages)   printf 'SK_RISK_SEPARATE_PACKAGES' ;;
+    *) return 1 ;;
+  esac
+}
+
+sk_apply_cli_risk() {
+  local line
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    export "${line%%=*}=${line#*=}"
+  done <<EOF_RISK
+$1
+EOF_RISK
+}
+
 # Run the aggregator over one run directory (read-write at /out). When the
 # repository the run came from is known and still exists it is mounted read-only
 # at /src, which is what lets report-full.html quote the code. The aggregator
@@ -615,6 +671,37 @@ sk_aggregate() {
     ''|*[!0-9]*) die "SK_REPORT_REVEAL_CHARS must be a whole number (0 hides masked values completely)" ;;
   esac
   args+=(--reveal-chars "${SK_REPORT_REVEAL_CHARS:-2}")
+  # Per-tool single-source thresholds: SK_MIN_CONFIDENCE_<TOOL>=N (tool id in any
+  # case, e.g. SK_MIN_CONFIDENCE_SEMGREP=40). Unset or empty means "use
+  # SK_MIN_CONFIDENCE".
+  local tmc="" v val
+  for v in $(compgen -v SK_MIN_CONFIDENCE_); do
+    val="${!v}"
+    [ -n "$val" ] || continue
+    case "$val" in
+      *[!0-9]*) die "$v must be a whole number 0-100 (got '$val')" ;;
+    esac
+    tmc="$tmc $(printf '%s' "${v#SK_MIN_CONFIDENCE_}" | tr '[:upper:]' '[:lower:]')=$val"
+  done
+  [ -z "$tmc" ] || args+=(--tool-min-confidence "${tmc# }")
+  # findings/adversarial-risks.md is always written; these only shape it. None is
+  # required: the title prefix defaults to the repository name and the rest to
+  # the values documented in config/sastkit.conf section 2.
+  case "${SK_RISK_EXPOSURE:-internet}" in
+    internet|customers|employees|privileged|isolated) ;;
+    *) die "SK_RISK_EXPOSURE must be one of: internet customers employees privileged isolated" ;;
+  esac
+  case "${SK_RISK_PACKAGE_MIN:-3}" in
+    ''|*[!0-9]*) die "SK_RISK_PACKAGE_MIN must be a whole number" ;;
+  esac
+  args+=(--risk-title-prefix "${SK_RISK_TITLE_PREFIX:-}"
+         --risk-tags "${SK_RISK_TAGS:-}"
+         --risk-assignee "${SK_RISK_ASSIGNEE:-}"
+         --risk-status "${SK_RISK_STATUS:-New}"
+         --risk-exposure "${SK_RISK_EXPOSURE:-internet}"
+         --risk-sast-tag "${SK_RISK_SAST_TAG-SAST}"
+         --risk-package-min "${SK_RISK_PACKAGE_MIN:-3}"
+         --risk-separate-packages "${SK_RISK_SEPARATE_PACKAGES:-}")
   # The sensitive-data rules (PESEL, JWT, card numbers, ...). A relative path
   # resolves against the installation, like SK_REPORTS_DIR. Empty switches the
   # rule file off; the built-in credential masking still applies.

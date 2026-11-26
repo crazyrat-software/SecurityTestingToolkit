@@ -75,6 +75,9 @@ ln -s "$PWD/bin/sastkit" /usr/local/bin/sastkit
 
 ## Use
 
+`sastkit version` prints the installed version (kept in the `VERSION` file). What changed in
+each release is in `CHANGELOG.txt`.
+
 ```bash
 sastkit scan ~/code/my-api            # scan a repository
 sastkit scan .                        # scan the current directory
@@ -123,7 +126,7 @@ reports/
     │   ├── report-printable.html
     │   ├── report-full.html
     │   ├── findings/                # everything that is not an HTML report:
-    │   │   ├── findings.json  summary.json  summary.md
+    │   │   ├── findings.json  summary.json  summary.md  adversarial-risks.md
     │   │   └── sastkit.sarif  merged.sarif
     │   └── raw/                     # each tool's native output
     └── 20261009T060012Z/            # the previous run, untouched
@@ -149,6 +152,7 @@ its root, the tools' own output in `raw/`, and every other file in `findings/`:
 | `report-printable.html` | The same findings as a paged white document, for print or PDF |
 | `report-full.html` | The interactive report plus the code each finding is about; search covers the code, still one self-contained file |
 | `findings/summary.md` | Markdown table suitable for a pull request comment |
+| `findings/adversarial-risks.md` | The findings grouped into risks, with scoring and a formatted description each — a file to edit and import into [Adversarial](#adversarial-risk-file) |
 | `findings/findings.json` | Correlated findings plus summary statistics |
 | `findings/sastkit.sarif` | Correlated findings as SARIF, for GitHub code scanning |
 | `findings/merged.sarif` | Every tool's original SARIF run, unmodified |
@@ -158,6 +162,91 @@ its root, the tools' own output in `raw/`, and every other file in `findings/`:
 Nothing needs adding to the scanned repository's `.gitignore` — sastkit leaves no
 files there to ignore.
 
+### How a report is produced
+
+Every scan and every `sastkit report` runs the same pipeline over `raw/`. Knowing
+the order explains why a report can hold far fewer findings than the tools
+returned, and which setting to change.
+
+```
+raw/ (each tool's output)
+  1. parse        every tool's native output -> one finding schema, with a severity
+  2. correlate    findings describing the same defect are merged
+  3. score        each merged finding gets a confidence, 0-100
+  4. confidence   single-tool findings scoring below the threshold are dropped
+     filter       (SK_MIN_CONFIDENCE, SK_MIN_CONFIDENCE_<TOOL>)
+  5. gate         SK_FAIL_ON is checked against what survived step 4
+  6. severity     only the severities in SK_REPORT_SEVERITIES are written
+     filter       to the report files
+  -> report.html, report-full.html, findings.json, summary.md, adversarial-risks.md ...
+```
+
+`raw/` is never changed by any of this. The full output of every tool is always
+there, however short the report.
+
+**Severity (step 1)** is critical, high, medium, low or info. Where it comes from
+depends on the tool:
+
+| Tool | Severity taken from |
+|---|---|
+| Trivy, Grype, OSV | Their own JSON: the CVSS score when there is one, otherwise the advisory's label |
+| Semgrep | The rule's own severity from `raw/semgrep.json` (critical, error, warning, info), which is what the Semgrep Platform shows. If that file is missing, the SARIF level is used instead |
+| Other SARIF tools (Bearer, Bandit, njsscan, gosec, Brakeman, Checkov, Hadolint, Gitleaks) | `security-severity` if the tool sets it; otherwise the SARIF `level`: error = high, warning = medium, note = low |
+| TruffleHog | Its own record; a verified live secret ranks highest |
+
+SARIF has only three levels, so a tool that gives its findings a finer scale is
+flattened to them: SARIF cannot tell critical from high. That is why Semgrep is read
+from its JSON, and it is the reason to expect coarser severities from the other
+SARIF tools. When several tools report the same defect, the worst severity wins and
+the report notes the disagreement.
+
+**Confidence (step 3)** is how sure sastkit is that a finding is real, and is not
+the same thing as severity. The formula is under [How a finding is scored](#how-a-finding-is-scored).
+Two numbers matter in practice. A finding two tools agree on gains 15 points. A
+finding from one tool does not, so its score is set by its severity and that tool's
+precision. For a lone Semgrep finding that works out to:
+
+| Severity | Score |
+|---|---:|
+| critical | 56 |
+| high | 46 |
+| medium | 33 |
+
+**Confidence filter (step 4).** `SK_MIN_CONFIDENCE` (default 50) drops findings
+reported by a single tool that score below it. A finding that two or more tools agree
+on is never dropped, whatever it scores. This is why, with the default, a lone Semgrep
+"high" (46) does not reach the report while a lone Semgrep "critical" (56) does.
+Three things follow:
+
+- Set `SK_MIN_CONFIDENCE_<TOOL>` to give one tool its own threshold. `0` keeps
+  everything that tool reported; unset uses the global value.
+  `SK_MIN_CONFIDENCE_SEMGREP=40` lets lone Semgrep highs through while hadolint
+  and the others stay at 50.
+- `--min-confidence` on `scan` overrides the global value for one run.
+- The number suppressed is printed once, in the scan output ("suppressed N
+  low-confidence single-source findings"). The reports do not mention it, unlike the
+  severity filter below. Run `sastkit report <run> ` after changing the setting to
+  re-apply it without scanning again.
+
+**Gate (step 5).** `SK_FAIL_ON` (or `--fail-on`) makes the scan exit non-zero when a
+finding at or above that severity exists. It sees every finding that survived the
+confidence filter, including ones the severity filter then hides. A finding the
+confidence filter removed does not count towards it.
+
+**Severity filter (step 6).** `SK_REPORT_SEVERITIES` (or `--severity`) chooses which
+severities appear in the report files. Findings of the others are left out and
+counted in a notice at the top of each report. It changes what you read, never what
+the gate sees. `critical high` is the shipped default; use `all` to see everything.
+
+What this means for the numbers you see: a tool's finding count in `raw/` is larger
+than the count in the report, because of correlation (several raw findings become
+one), the confidence filter, and the severity filter. To see why a finding is
+missing, look for it in `raw/`, check its severity against `SK_REPORT_SEVERITIES`,
+and check whether it was reported by a single tool at a score below the threshold.
+
+A tool that failed or timed out contributes nothing and is listed as failed under
+"Tool health" in every report, so a missing tool is not mistaken for a clean result.
+
 ### Choosing what is reported
 
 Filtering by severity is one setting, `SK_REPORT_SEVERITIES` in
@@ -165,7 +254,7 @@ Filtering by severity is one setting, `SK_REPORT_SEVERITIES` in
 
 ```bash
 sastkit scan . --severity critical,high       # a short, actionable report
-SK_REPORT_SEVERITIES="all"                    # the default
+SK_REPORT_SEVERITIES="all"                    # every severity (the shipped config says "critical high")
 ```
 
 Findings of an unlisted severity are left out of every report file and counted in
@@ -173,6 +262,54 @@ a notice at the top of each ("20 further findings … are not shown"), so a narr
 report cannot be mistaken for a clean one. They are not lost: `raw/` still holds
 every tool's complete output. **The `--fail-on` gate always looks at every
 finding**, so narrowing a report can never turn a failing scan into a passing one.
+
+### Adversarial risk file
+
+Every scan, and every `sastkit report`, also writes `findings/adversarial-risks.md`.
+There is no switch and no flag. It holds the findings of the report — after the
+severity and confidence filters, with sensitive values masked — grouped into
+**risks**, the units a risk register tracks:
+
+| Group | Becomes |
+|---|---|
+| Secrets (gitleaks, trufflehog, secret rules) | one risk |
+| Dependencies | one risk per library family (composer vendor, npm scope, Maven group) with at least `SK_RISK_PACKAGE_MIN` findings; the smaller ones together as "other libraries". A semgrep supply-chain advisory joins the family of the library it names |
+| Code | one risk per weakness class (SQL injection, path traversal, weak crypto, …), taken from the CWE; per rule when there is none |
+| Docker / Terraform / Kubernetes | one risk per technology |
+
+Licence findings are not risks and are left out. Each risk carries a YAML block
+(`title`, `type`, `source`, `likelihood`, `impact`, the reasoning for both,
+`tags`, `threat_objectives`, `assigned_to`, `import: yes|no`, an empty
+`adversarial_id`) and a description between `<!-- description:start -->` and
+`<!-- description:end -->`: summary, details, scoring, remediation, then every
+finding with its problem, location (file and line), CWE, MITRE ATT&CK technique and
+the scanners that detected it.
+
+Likelihood comes from the exposure of the application (`SK_RISK_EXPOSURE`) times a
+fixed exploitability per class, on the RAMP scale; impact from the weakness classes
+in the group. They are proposals — edit them. The same file is the input for the
+import: ask an agent that has the Adversarial MCP server to import it. The
+instructions it follows are in the file itself; it shows what it will create and
+waits for confirmation, creates missing tags, then writes each new `RSK-…` id back
+into `adversarial_id` so the file is never imported twice.
+
+The file is rewritten by every run: keep a copy of an edited one.
+
+Settings, from lowest to highest precedence: the defaults in `config/sastkit.conf`
+(section 2, `SK_RISK_*`) → `config/<repo>/sastkit.conf` → environment → flags on
+`sastkit scan` or `sastkit report`:
+
+```bash
+sastkit scan ~/code/shop --risk-title-prefix "Acme-Shop" --risk-tags "Acme,Payments" \
+                         --risk-assignee owner@example.com --risk-exposure customers
+sastkit report shop --risk-tags "Acme,Q4"      # re-render the newest run with other values
+```
+
+`--risk-title-prefix`, `--risk-tags`, `--risk-assignee`, `--risk-status`,
+`--risk-exposure`, `--risk-sast-tag`, `--risk-package-min` and
+`--risk-separate-packages` each set the `SK_RISK_*` setting of the same name; an
+empty value (`--risk-tags ""`) clears one the config set. Per-risk details —
+likelihood, impact, owner, a single title — are changed by editing the file.
 
 ### report-full.html — findings with their code
 
@@ -515,6 +652,7 @@ SK_EXCLUDES=".git node_modules dist testdata fixtures"
 SK_DISABLE="hadolint"
 SK_FAIL_ON="high"
 SK_MIN_CONFIDENCE=40
+SK_MIN_CONFIDENCE_SEMGREP=35   # per-tool override for findings only Semgrep reported
 ```
 
 ### Images

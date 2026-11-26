@@ -11,6 +11,11 @@ tool_net=1
 tool_precision=75
 tool_desc="Multi-language static analysis (OWASP Top 10, CWE, secrets, language rulesets)"
 
+# semgrep.json is written beside the SARIF only for its severities. SARIF folds
+# Semgrep's four levels (critical/error/warning/info) into error/warning/note, so
+# a rule the Platform shows as Critical reads as High in the SARIF. The JSON keeps
+# the rule's own severity, which is the one the Platform displays; the aggregator
+# reads it from there (see apply_semgrep_platform_severity).
 tool_run() {
   local cache; cache="$(sk_cache_volume semgrep)"
   SK_ENV_ARGS="SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0"
@@ -120,7 +125,7 @@ tool_run() {
         fi
         exec semgrep ci "$@"' sh \
         "${excl[@]}" "${ignore_args[@]}" "${ci_extra[@]}" \
-        --sarif --output=/out/semgrep.sarif \
+        --sarif --output=/out/semgrep.sarif --json-output=/out/semgrep.json \
         --metrics=off --disable-version-check \
         --timeout 120 --max-target-bytes 2000000 \
         --jobs "${SK_SEMGREP_JOBS:-1}" --max-memory "${SK_SEMGREP_MAX_MEMORY:-2500}" \
@@ -131,7 +136,7 @@ tool_run() {
   sk_docker_run "$SK_CN" "$tool_net" "$cache" /tmp/cache/semgrep "$tool_image" \
     semgrep scan \
       "${rules[@]}" "${excl[@]}" \
-      --sarif --output=/out/semgrep.sarif \
+      --sarif --output=/out/semgrep.sarif --json-output=/out/semgrep.json \
       --metrics=off --disable-version-check \
       --timeout 120 --max-target-bytes 2000000 \
       --jobs "${SK_SEMGREP_JOBS:-1}" --max-memory "${SK_SEMGREP_MAX_MEMORY:-2500}" \

@@ -10,7 +10,6 @@
 #
 set -uo pipefail
 
-SK_VERSION="1.0.0"
 
 # The installation directory, derived from this script's own location so a clone
 # works wherever it lands. Resolved through symlinks first, because putting
@@ -26,6 +25,12 @@ while [ -L "$sk_self" ]; do
 done
 SK_ROOT="$(cd "$(dirname "$sk_self")/.." && pwd -P)"
 unset sk_self sk_link
+
+# The version lives in one place, the VERSION file next to bin/ (MAJOR.MINOR.PATCH;
+# see CHANGELOG.txt). It is shown by `sastkit version` and the banner, and written
+# into raw/_manifest.json and the reports of every run.
+SK_VERSION="$(tr -d '[:space:]' < "$SK_ROOT/VERSION" 2>/dev/null)"
+[ -n "$SK_VERSION" ] || SK_VERSION="unknown"
 export SK_ROOT SK_VERSION
 
 # shellcheck source=../lib/common.sh
@@ -76,6 +81,16 @@ ${C_BOLD}SCAN OPTIONS${C_RESET}
   -s, --severity <list>  Report only these severities (comma separated, or all):
                          critical,high,medium,low,info — the gate is unaffected
       --no-full-report   Skip report-full.html (the interactive report with code snippets)
+      --risk-title-prefix <text>   Title prefix of the risks in findings/adversarial-risks.md
+      --risk-tags <a,b>            Tags on every risk (comma separated; "" for none)
+      --risk-assignee <who>        Assignee of every risk: name, email or id
+      --risk-exposure <level>      internet|customers|employees|privileged|isolated
+      --risk-status <status>       Initial status of each risk (default New)
+      --risk-sast-tag <tag>        Extra tag on code, secrets and Docker risks
+      --risk-package-min <n>       Smaller library families share one risk
+      --risk-separate-packages <a,b>  Libraries or families that get a risk of their own
+                         (the --risk-* flags shape findings/adversarial-risks.md, which is
+                          always written; they also work with the report command)
       --offline          No container gets network; use cached databases only
       --all-tools        Run every tool regardless of detected stack
       --semgrep-scan-all        Semgrep scans every file, ignoring .gitignore/.semgrepignore
@@ -483,7 +498,13 @@ run_one_tool() {
       status="timeout"
     elif [ "$rc" -eq 137 ]; then
       status="failed"
-      reason="killed (exit 137) after $((ended - started))s, before the ${SK_TOOL_TIMEOUT}s limit: likely out of memory (SK_MEMORY=${SK_MEMORY})"
+      # 137 well before the limit is the kernel's OOM killer. Which limit was hit
+      # is not knowable from here: the container's own (SK_MEMORY), or the Docker
+      # host's RAM, which every scan and every other program shares.
+      local hostmem others=""
+      hostmem="$(sk_docker_mem_gb)"
+      [ -n "$(sk_other_scans_running)" ] && others=" — another sastkit scan is running and shares that RAM"
+      reason="killed (exit 137) after $((ended - started))s, before the ${SK_TOOL_TIMEOUT}s limit: out of memory — the container limit (SK_MEMORY=${SK_MEMORY}) or the Docker host's RAM (${hostmem:-?} GB)${others}; the kernel log (dmesg, journalctl -k) names what was killed"
     elif ls "$SK_RAW/$tool_id".* >/dev/null 2>&1; then
       status="ok"
     else
@@ -541,10 +562,13 @@ cmd_scan() {
   # an explicit flag always outranks both the global and the repo-local config.
   local cli_parallel="" cli_failon="" cli_minconf="" cli_timeout="" \
         cli_platform="" cli_offline="" cli_autodetect="" cli_severity="" \
-        cli_full="" cli_triage="" cli_review="" cli_sgall=""
+        cli_full="" cli_triage="" cli_review="" cli_sgall="" cli_risk=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
+      --risk-*)             [ $# -ge 2 ] || die "$1 needs a value"
+                            sk_risk_flag_var "$1" >/dev/null || die "unknown option: $1"
+                            cli_risk="${cli_risk}$(sk_risk_flag_var "$1")=$2"$'\n'; shift 2 ;;
       -o|--only)            only="$(printf '%s' "$2" | tr ',' ' ')"; shift 2 ;;
       -x|--skip)            skip="$(printf '%s' "$2" | tr ',' ' ')"; shift 2 ;;
       -j|--parallel)        cli_parallel="$2"; shift 2 ;;
@@ -585,6 +609,7 @@ cmd_scan() {
   [ -n "$cli_sgall" ]      && SK_SEMGREP_SCAN_ALL="$cli_sgall"
   [ -n "$cli_severity" ]   && SK_REPORT_SEVERITIES="$cli_severity"
   [ -n "$cli_full" ]       && SK_REPORT_FULL="$cli_full"
+  sk_apply_cli_risk "$cli_risk"
   # Triage reads report-full.html and nothing else, so it needs it.
   if [ "${SK_TRIAGE:-0}" = "1" ] && [ "${SK_REPORT_FULL:-1}" != "1" ]; then
     warn "triage reads report-full.html — writing it although SK_REPORT_FULL=0"
@@ -598,7 +623,7 @@ cmd_scan() {
   export SK_PARALLEL SK_TOOL_TIMEOUT SK_PLATFORM SK_OFFLINE SK_AUTODETECT \
          SK_MEMORY SK_CPUS SK_PIDS_LIMIT SK_TMPFS_SIZE SK_EXCLUDES SK_USE_IGNOREFILE SK_DEBUG \
          SK_SEMGREP_RULES SK_SEMGREP_LANG_RULES SK_SEMGREP_UPLOAD SK_SEMGREP_SCAN_ALL SK_SEMGREP_REPO_NAME SK_SEMGREP_REPO_PREFIX \
-         SK_TRIVY_SCANNERS SK_TRUFFLEHOG_VERIFY
+         SK_TRIVY_SCANNERS SK_MAVEN_REPO SK_TRUFFLEHOG_VERIFY
   sk_require_docker
 
   # Refuse to scan a path that is not a directory we can safely mount, and
@@ -692,6 +717,16 @@ cmd_scan() {
 
   local count; count="$(printf '%s\n' $selected | wc -l | tr -d ' ')"
   info "Running $count tools, $SK_PARALLEL at a time"
+  # Two scans at once share the Docker host's RAM. semgrep with the Pro engine can
+  # take all of SK_MEMORY by itself, so say so before the first one is OOM-killed.
+  local others hostmem
+  others="$(sk_other_scans_running | tr '\n' ' ')"
+  if [ -n "${others// /}" ]; then
+    hostmem="$(sk_docker_mem_gb)"
+    warn "another sastkit scan is already running (run ${others% }). Scans share Docker's ${hostmem:-?} GB of RAM," \
+         "and a tool killed for lack of it is reported as failed — wait for it to finish, or set" \
+         "SK_SEMGREP_PRO=0 / lower SK_PARALLEL for this scan."
+  fi
 
   # ---- run ---------------------------------------------------------------
   local start_ts; start_ts="$(date +%s)"
@@ -791,6 +826,8 @@ cmd_scan() {
   [ -f "$SK_RESULTS/report-triaged.html" ] && \
     step "$SK_RESULTS/report-triaged.html    report-full.html plus Claude's triage beside every finding"
   step "$SK_RESULTS/findings/summary.md    for pull requests"
+  [ -f "$SK_RESULTS/findings/adversarial-risks.md" ] && \
+    step "$SK_RESULTS/findings/adversarial-risks.md  grouped risks to edit and import into Adversarial"
   step "$SK_RESULTS/findings/findings.json correlated findings"
   step "$SK_RESULTS/findings/sastkit.sarif for code scanning upload"
   [ -f "$SK_RAW/sbom.cdx.json" ] && step "$SK_RAW/sbom.cdx.json           CycloneDX SBOM"
@@ -952,19 +989,23 @@ print(d['summary']['corroborated'])
 }
 
 cmd_report() {
-  local arg="" cli_severity="" cli_full=""
+  local arg="" cli_severity="" cli_full="" cli_risk=""
   while [ $# -gt 0 ]; do
     case "$1" in
+      --risk-*)         [ $# -ge 2 ] || die "$1 needs a value"
+                        sk_risk_flag_var "$1" >/dev/null || die "unknown option: $1"
+                        cli_risk="${cli_risk}$(sk_risk_flag_var "$1")=$2"$'\n'; shift 2 ;;
       -s|--severity)    cli_severity="$2"; shift 2 ;;
       --no-full-report) cli_full=0; shift ;;
       -*)               die "unknown option: $1" ;;
       *)                arg="$1"; shift ;;
     esac
   done
-  [ -n "$arg" ] || die "usage: sastkit report <repo|run-dir|name|name/timestamp> [--severity list]"
+  [ -n "$arg" ] || die "usage: sastkit report <repo|run-dir|name|name/timestamp> [--severity list] [--risk-* value]"
   sk_load_config ""
   [ -n "$cli_severity" ] && SK_REPORT_SEVERITIES="$cli_severity"
   [ -n "$cli_full" ]     && SK_REPORT_FULL="$cli_full"
+  sk_apply_cli_risk "$cli_risk"
 
   # What is accepted, in the order a user is most likely to mean it:
   #   a run directory         <reports>/<name>/<timestamp>, used as it is
@@ -976,7 +1017,7 @@ cmd_report() {
   # A directory argument is resolved first; a name is only consulted when the
   # argument names no directory at all, so an existing path never changes
   # meaning because something under the reports tree shares its name.
-  local target=""
+  local target="" repo_conf_loaded="" source_path=""
   if [ -d "$arg" ]; then
     target="$(sk_abspath "$arg")" || return 1
   fi
@@ -992,6 +1033,7 @@ cmd_report() {
   elif [ -n "$target" ]; then
     SK_REPO="$target"
     sk_load_config "$SK_REPO"
+    repo_conf_loaded=1
     local repo_dir
     repo_dir="$(sk_resolve_intended "$(sk_repo_dir_for "$SK_REPO")")"
     sk_assert_outside_repo "$repo_dir" "the results directory"
@@ -1020,10 +1062,20 @@ cmd_report() {
   # themselves captured.
   if [ -z "${SK_REPO:-}" ] && [ -f "$SK_RESULTS/findings/.source" ]; then
     SK_REPO="$(head -1 "$SK_RESULTS/findings/.source")"
+    source_path="$SK_REPO"
     if [ ! -d "$SK_REPO" ]; then
       warn "the scanned repository is no longer at $SK_REPO — code snippets in report-full.html will be limited to what the tools captured"
       SK_REPO=""
     fi
+  fi
+  # Re-reporting a run by its directory has not loaded config/<repo>/sastkit.conf
+  # yet; load it now, so repository settings (SK_RISK_TAGS, ...) apply to a
+  # re-render exactly as they did to the scan.
+  if [ -z "$repo_conf_loaded" ] && [ -n "${SK_REPO:-}${source_path}" ]; then
+    sk_load_config "${SK_REPO:-$source_path}"
+    [ -n "$cli_severity" ] && SK_REPORT_SEVERITIES="$cli_severity"
+    [ -n "$cli_full" ]     && SK_REPORT_FULL="$cli_full"
+    sk_apply_cli_risk "$cli_risk"
   fi
   [ -n "${SK_REPO:-}" ] && sk_assert_outside_repo "$SK_RESULTS" "the results directory"
   sk_check_gate_and_severities

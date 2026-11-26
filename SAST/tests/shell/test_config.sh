@@ -109,4 +109,25 @@ assert_ok "triage mounts report-full.html read-only" -- \
 assert_fails "triage never mounts findings/ or raw/" -- \
   grep -E 'run/findings|run/raw|\$run:' <<<"$triage_part"
 
+suite "concurrent scans and Docker's memory"
+
+# A stand-in for docker: two other scans (one with two tools running) and ours.
+docker() {
+  case "$1" in
+    ps)   printf 'sastkit-17640000001234-semgrep\nsastkit-17640000001234-bearer\nsastkit-17640000005678-trivy\nsastkit-1764000000999-semgrep\n' ;;
+    info) printf '8307941376\n' ;;
+  esac
+}
+SK_RUN_ID=1764000000999
+assert_eq "17640000001234
+17640000005678" "$(sk_other_scans_running)" "other scans are listed once each, and this scan is left out"
+SK_RUN_ID=17640000001234
+assert_eq "17640000005678
+1764000000999" "$(sk_other_scans_running)" "whichever scan asks, it never lists itself"
+assert_eq "7.7" "$(sk_docker_mem_gb)" "Docker's memory is reported in GB"
+docker() { return 1; }
+assert_eq "" "$(sk_docker_mem_gb)" "an unreadable docker gives an empty answer, not a wrong one"
+assert_eq "" "$(sk_other_scans_running)" "and no scans"
+unset -f docker
+
 finish
