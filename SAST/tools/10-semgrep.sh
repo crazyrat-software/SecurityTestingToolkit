@@ -86,8 +86,8 @@ tool_run() {
       # "local_scan/<dir>" (here always local_scan/src, the container mount
       # point). Use the name of the local folder that was scanned, which is
       # the clone's name and so the repository's, as the report folder does;
-      # SK_SEMGREP_REPO_PREFIX is put in front (e.g. "your-org/" or
-      # "your-org" - a slash is added if missing), matching the
+      # SK_SEMGREP_REPO_PREFIX is put in front (e.g. "sastkit"
+      # - a slash is added if missing), matching the
       # owner/repo names projects already have; SK_SEMGREP_REPO_NAME, when set,
       # replaces the whole name and is used as given.
       local rname="${SK_SEMGREP_REPO_NAME:-}" rurl rbranch rcommit
