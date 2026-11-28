@@ -26,8 +26,9 @@ remains under its own licence, which travels with its image:
   Checkov          Apache-2.0             https://github.com/bridgecrewio/checkov
   hadolint         GPL-3.0                https://github.com/hadolint/hadolint
   ShellCheck       GPL-3.0                https://github.com/koalaman/shellcheck
+  PMD              BSD-style, Apache-2.0  https://github.com/pmd/pmd
 
-Two of the fifteen are not OSI-licensed, and one of those two is not free for
+Two of the sixteen are not OSI-licensed, and one of those two is not free for
 commercial use. Read these before pointing sastkit at a commercial codebase:
 
   Brakeman  Brakeman Public Use License (Synopsys, Inc.). Free to use, but
@@ -42,7 +43,7 @@ commercial use. Read these before pointing sastkit at a commercial codebase:
             Running it on your own code is unaffected.
             https://www.elastic.co/licensing/elastic-license
 
-The other thirteen are OSI-approved and free for commercial use. Note that
+The other fourteen are permissively or OSI-licensed and free for commercial use. Note that
 TruffleHog is AGPL-3.0, and hadolint and ShellCheck GPL-3.0: sastkit invokes each as a separate
 programs in their own containers and links against neither, so their copyleft
 does not reach this repository — but it would reach a derivative that embedded

@@ -23,7 +23,7 @@ def test_every_fixture_tool_contributes(loaded):
     _findings, _runs, seen = loaded
     assert set(seen) == {"semgrep", "gosec", "bandit", "bearer", "hadolint",
                          "gitleaks", "trivy", "grype", "osv", "trufflehog",
-                         "shellcheck"}
+                         "shellcheck", "pmd"}
 
 
 # ---------------------------------------------------------------------------
@@ -110,6 +110,29 @@ def test_an_empty_shellcheck_result_still_counts_as_a_tool_that_ran(tmp_path, ag
     (tmp_path / "shellcheck.json").write_text('{"comments":[]}')
     findings, _runs, seen = ag.load_all(str(tmp_path))
     assert findings == [] and seen == ["shellcheck"]
+
+
+def test_pmd_gets_a_cwe_it_never_emitted(by_tool):
+    """PMD names the rule and links its docs but carries no CWE; the table supplies
+    one for the rules that are weaknesses, which is what lets it corroborate."""
+    f = next(f for f in by_tool["pmd"] if f["rule_id"] == "HardCodedCryptoKey")
+    assert f["cwe"] == ["CWE-321"]
+    assert f["category"] == "sast"
+    assert f["file"] == "src/main/java/Vuln.java" and f["start_line"] == 9
+    assert f["severity"] == "medium"
+
+
+def test_pmd_never_claims_high(ag):
+    """Its priorities 1-2 arrive as SARIF 'error', which reads as high everywhere
+    else. PMD is the least precise tool here, so it is held at medium."""
+    doc = {"runs": [{"tool": {"driver": {"name": "PMD", "rules": [
+        {"id": "SomeRule", "properties": {"priority": 1}}]}},
+        "results": [{"ruleId": "SomeRule", "level": "error",
+                     "message": {"text": "m"}, "locations": [{"physicalLocation": {
+                         "artifactLocation": {"uri": "file:///src/A.java"},
+                         "region": {"startLine": 3}}}]}]}]}
+    assert ag.parse_sarif(doc, "pmd")[0]["severity"] == "medium"
+    assert ag.parse_sarif(doc, "semgrep")[0]["severity"] == "high", "only PMD is capped"
 
 
 def test_gitleaks_is_categorised_as_a_secret(by_tool):

@@ -261,7 +261,7 @@ def test_merged_sarif_keeps_every_tools_original_run(run):
     _rc, out = run()
     runs = _json(out / "findings" / "merged.sarif")["runs"]
     names = {r["tool"]["driver"]["name"] for r in runs}
-    assert names == {"semgrep", "gosec", "Bandit", "bearer", "hadolint", "gitleaks"}
+    assert names == {"semgrep", "gosec", "Bandit", "bearer", "hadolint", "gitleaks", "PMD"}
 
 
 # ---------------------------------------------------------------------------

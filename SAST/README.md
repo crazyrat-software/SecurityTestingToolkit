@@ -2,7 +2,7 @@
 
 A SAST/SCA toolkit driven from macOS or Linux, executed entirely in containers.
 
-Fourteen open-source scanners run against a repository, their output is
+Sixteen open-source scanners run against a repository, their output is
 normalised into one schema, findings that describe the same defect are
 **correlated across tools**, and the result is scored by how many independent
 tools agree. Nothing is installed on the host beyond Docker, and the only host
@@ -46,9 +46,10 @@ just produces a longer list. The value is in what the overlap tells you:
 | [TruffleHog](https://github.com/trufflesecurity/trufflehog) | Secrets | always | 800+ provider detectors, largely disjoint from Gitleaks |
 | [Checkov](https://www.checkov.io) | IaC | TF/K8s/CFN/Docker | Cross-resource graph policies |
 | [hadolint](https://github.com/hadolint/hadolint) | IaC | Dockerfiles | ShellCheck inside `RUN` instructions |
+| [PMD](https://pmd.github.io) | SAST | Java | Error-prone patterns and hard-coded crypto keys/IVs, from source, no build needed |
 | [ShellCheck](https://www.shellcheck.net) | SAST | shell scripts | Quoting and unsafe-expansion checks on `.sh` files themselves |
 
-Thirteen of the fifteen are OSI-licensed and free for commercial use. Two are
+Fourteen of the sixteen are permissively or OSI-licensed and free for commercial use. Two are
 not: **Brakeman** is free to use but requires a paid licence for commercial use,
 and **Bearer** is Elastic-2.0, which forbids offering it as a hosted service.
 `SK_DISABLE="brakeman bearer"` drops both. [`NOTICE`](NOTICE) has the full table
@@ -682,9 +683,10 @@ fails if an image drifts out of the vendor's namespace:
 | Checkov | `bridgecrew/checkov` | Bridgecrew / Prisma Cloud, as linked from Checkov's README |
 | Brakeman | `presidentbeef/brakeman` | the Brakeman maintainer's own namespace, as linked from its README |
 | ShellCheck | `koalaman/shellcheck` | the ShellCheck project's own namespace |
+| PMD | none published — built here (below) | the PMD project's release zip, on the Eclipse Temurin Docker Official Image |
 | Bandit | `ghcr.io/pycqa/bandit/bandit` | PyCQA — see below |
 
-Up to three images are built here, by `sastkit build`:
+Up to four images are built here, by `sastkit build`:
 
 - **`sastkit/bandit:local`** — PyCQA's official image plus `bandit[sarif]`. The
   vendor image ships without the packages behind `-f sarif`, which this toolkit
@@ -697,7 +699,13 @@ Up to three images are built here, by `sastkit build`:
   `docker/Dockerfile.bearer` reproduces the vendor's own Dockerfile with the
   vendor's release binary for the host architecture, verified against the
   release's `checksums.txt`. Version: `BEARER_VERSION` in `config/sastkit.conf`.
-- **`sastkit/report:local`** — the aggregator, which is this toolkit's own code.
+- **`sastkit/pmd:local`** — PMD publishes release archives but no image, so
+  `docker/Dockerfile.pmd` unpacks the project's release zip onto `eclipse-temurin`
+  (a JRE), after checking it against a pinned SHA-256. Version and checksum:
+  `PMD_VERSION` and `PMD_SHA256` in `config/sastkit.conf`; bump them together. Run
+  `sastkit build` once; until then PMD is skipped with a warning. PMD reads only
+  `.java` files and, by default, the `security` and `errorprone` rulesets
+  (`SK_PMD_RULESETS`). Its findings never rate above medium. which is this toolkit's own code.
 
 Where a vendor's entrypoint is a CI-action wrapper rather than the tool (gosec,
 Checkov), the tool script calls the binary directly with `SK_ENTRYPOINT`.
@@ -804,7 +812,7 @@ The orchestration code — everything in this repository — is **Apache-2.0**. 
 [`LICENSE`](LICENSE).
 
 The scanners are not redistributed here; sastkit pulls each as a published
-container image and invokes it, and each keeps its own licence. Thirteen are
+container image and invokes it, and each keeps its own licence. Fourteen are
 OSI-approved and free for commercial use. The two that are not, **Brakeman**
 (free use, paid licence required for commercial use) and **Bearer**
 (Elastic-2.0, no hosted-service offering), are set out in full in

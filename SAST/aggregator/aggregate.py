@@ -107,7 +107,7 @@ TOOL_PRECISION = {
     "bearer": 70, "brakeman": 70, "gitleaks": 70,
     "gosec": 65, "trufflehog": 65,
     "bandit": 60, "njsscan": 60, "shellcheck": 60,
-    "hadolint": 55,
+    "hadolint": 55, "pmd": 50,
     # --- dynamic (dastkit) ---
     # Same principle, applied to how much the tool actually observed. Reading a
     # published DNS record or completing a TLS handshake is near-deterministic;
@@ -133,7 +133,7 @@ TOOL_PRECISION = {
 CATEGORY_OF_TOOL = {
     # --- static (sastkit) ---
     "semgrep": "sast", "bearer": "sast", "bandit": "sast", "njsscan": "sast",
-    "gosec": "sast", "brakeman": "sast", "shellcheck": "sast",
+    "gosec": "sast", "brakeman": "sast", "shellcheck": "sast", "pmd": "sast",
     "trivy": "sca", "grype": "sca", "osv": "sca",
     "gitleaks": "secrets", "trufflehog": "secrets",
     "checkov": "iac", "hadolint": "iac",
@@ -168,6 +168,15 @@ BANDIT_CWE = {
     "B607": 78, "B608": 89, "B609": 78, "B610": 89, "B611": 89, "B612": 532,
     "B613": 94, "B614": 502,
     "B701": 94, "B702": 80, "B703": 80,
+}
+
+# PMD's SARIF names the rule (HardCodedCryptoKey) and links its documentation but
+# carries no CWE. Mapped from PMD's rule descriptions; only the rules that are
+# weaknesses in the CWE sense, so the style-adjacent ones stay unmapped.
+PMD_CWE = {
+    "HardCodedCryptoKey": 321, "InsecureCryptoIv": 329,
+    "CloseResource": 772, "EmptyCatchBlock": 390,
+    "AvoidUsingHardCodedIP": 547,
 }
 
 # ShellCheck's json1 carries an SC code and a message but no CWE. Only the codes
@@ -897,6 +906,15 @@ def parse_sarif(doc, tool):
                 mapped = BANDIT_CWE.get(rid.upper())
                 if mapped:
                     cwes.add(f"CWE-{mapped}")
+            if not cwes and tool == "pmd":
+                mapped = PMD_CWE.get(rid)
+                if mapped:
+                    cwes.add(f"CWE-{mapped}")
+            # PMD's priority says how important a rule is to its authors, not how
+            # exploitable a hit is, and it maps priorities 1-2 to "error" (high).
+            # It is the least precise tool here; it does not get to claim high.
+            if tool == "pmd" and sev in ("critical", "high"):
+                sev = "medium"
             inferred = False
             if not cwes:
                 cwes = infer_cwe(rid, short, msg)
@@ -2449,7 +2467,7 @@ def merge_cluster(cluster):
 SARIF_TOOLS = {
     "semgrep": "semgrep", "bearer": "bearer", "bandit": "bandit",
     "njsscan": "njsscan", "gosec": "gosec", "brakeman": "brakeman",
-    "checkov": "checkov", "hadolint": "hadolint", "gitleaks": "gitleaks",
+    "checkov": "checkov", "hadolint": "hadolint", "pmd": "pmd", "gitleaks": "gitleaks",
     "gitleaks-history": "gitleaks",
 }
 

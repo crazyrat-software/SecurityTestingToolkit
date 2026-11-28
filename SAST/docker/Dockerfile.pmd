@@ -1,0 +1,31 @@
+# PMD for Java source analysis.
+#
+# The PMD project publishes release archives but no container image, so this is
+# built here from the project's own release zip on the Docker Official Image for
+# Eclipse Temurin (a JRE, which is all PMD needs to analyse source), and the zip
+# is checked against a pinned SHA-256 before it is unpacked. The release archive
+# is architecture-independent, so one pin serves amd64 and arm64.
+#
+# Bump PMD_VERSION and PMD_SHA256 together (config/sastkit.conf); the digest is
+# on the release's asset list at github.com/pmd/pmd/releases.
+ARG BASE=eclipse-temurin:21-jre
+FROM ${BASE}
+
+ARG PMD_VERSION
+ARG PMD_SHA256
+
+RUN test -n "$PMD_VERSION" && test -n "$PMD_SHA256" \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends curl unzip ca-certificates \
+ && curl -fsSL -o /tmp/pmd.zip \
+      "https://github.com/pmd/pmd/releases/download/pmd_releases%2F${PMD_VERSION}/pmd-dist-${PMD_VERSION}-bin.zip" \
+ && echo "${PMD_SHA256}  /tmp/pmd.zip" | sha256sum -c - \
+ && unzip -q /tmp/pmd.zip -d /opt \
+ && mv "/opt/pmd-bin-${PMD_VERSION}" /opt/pmd \
+ && rm -f /tmp/pmd.zip \
+ && apt-get purge -y curl unzip && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
+ && /opt/pmd/bin/pmd --version
+
+# Tools must be able to run against a read-only /src.
+WORKDIR /src
+ENTRYPOINT ["/opt/pmd/bin/pmd"]

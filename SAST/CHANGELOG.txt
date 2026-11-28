@@ -11,6 +11,21 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+1.4.0 - 2026-11-28
+------------------
+Added
+  - PMD: Java source analysis (security and errorprone rulesets), run when Java is
+    detected. PMD has no published image, so sastkit/pmd:local is built by
+    `sastkit build` from the project's release zip on eclipse-temurin, verified
+    against PMD_SHA256. No network at scan time. Its SARIF has no CWE; PMD_CWE maps
+    the rules that are weaknesses (HardCodedCryptoKey -> 321, InsecureCryptoIv ->
+    329, CloseResource -> 772, EmptyCatchBlock -> 390, AvoidUsingHardCodedIP ->
+    547). PMD findings are held at medium at most: its priorities are not
+    exploitability.
+  - SK_PMD_RULESETS, PMD_VERSION, PMD_SHA256, IMG_PMD, IMG_PMD_BASE.
+  - examples/vuln-app/src/main/java/Vuln.java for the selftest.
+
+
 1.3.0 - 2026-11-28
 ------------------
 Added

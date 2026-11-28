@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Built here, so there is no registry digest to pin. IMG_BANDIT_BASE is not in
 # this set: it is the vendor image the bandit build starts from, and is pinned.
-LOCAL_IMAGES = ("IMG_BANDIT", "IMG_REPORT", "IMG_BEARER_LOCAL", "IMG_TRIAGE")
+LOCAL_IMAGES = ("IMG_BANDIT", "IMG_PMD", "IMG_REPORT", "IMG_BEARER_LOCAL", "IMG_TRIAGE")
 
 import pytest
 
