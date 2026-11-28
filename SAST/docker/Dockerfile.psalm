@@ -21,6 +21,12 @@ RUN test -n "$PSALM_VERSION" && test -n "$PSALM_SHA256" \
  && echo "${PSALM_SHA256}  /opt/psalm/psalm.phar" | sha256sum -c - \
  && php /opt/psalm/psalm.phar --version
 
+# Psalm refuses to start on a project with a composer.json and no Composer
+# autoloader, and sastkit never installs dependencies. It also looks for one at
+# <root>/../../autoload.php, which for the /src mount is /autoload.php: an empty
+# one there satisfies the check, and Psalm's phar needs no autoloader of its own.
+RUN echo '<?php' > /autoload.php
+
 # Tools must be able to run against a read-only /src. memory_limit=-1 leaves the
 # limit to the container (SK_MEMORY), so running out is a clear OOM kill rather
 # than a PHP fatal.

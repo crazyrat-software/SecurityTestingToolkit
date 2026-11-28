@@ -11,6 +11,14 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+1.5.2 - 2026-11-28
+------------------
+Fixed
+  - Psalm stopped with "Could not find any composer autoloaders in /src" on any
+    project that has a composer.json but no vendor/ (every scan, since sastkit
+    never runs composer install). The image now carries an empty /autoload.php,
+    where Psalm looks for one next to /src. Run `sastkit build` to rebuild it.
+
 1.5.1 - 2026-11-28
 ------------------
 Fixed
