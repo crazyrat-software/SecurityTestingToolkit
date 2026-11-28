@@ -50,11 +50,13 @@ tool_run() {
     printf '  </projectFiles>\n</psalm>\n'
   } > "$cfg"
 
-  # -c names the generated config, which is outside /src; --no-cache keeps Psalm
+  # -c names the generated config, which is outside /src, so Psalm cannot infer the
+  # project root from it and refuses to start: --root=/src says where it is.
+  # --no-cache keeps Psalm
   # from writing a cache anywhere but /tmp; --taint-analysis is the whole point.
   # Psalm exits 2 when it found issues, which is not a failure here.
   sk_docker_run "$SK_CN" "$tool_net" "" "" "$tool_image" \
-    -c /out/.psalm.xml \
+    --root=/src -c /out/.psalm.xml \
     --taint-analysis --no-cache --no-progress --no-suggestions \
     --threads="${SK_PSALM_THREADS:-1}" \
     --report=/out/psalm.sarif

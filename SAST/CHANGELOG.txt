@@ -11,6 +11,13 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+1.5.1 - 2026-11-28
+------------------
+Fixed
+  - Psalm failed at once ("Add a --root=[your/project/directory] flag") because its
+    generated config lives in /out, outside the project. It is now run with
+    --root=/src.
+
 1.5.0 - 2026-11-28
 ------------------
 Added
