@@ -11,6 +11,15 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+1.5.3 - 2026-11-28
+------------------
+Fixed
+  - Psalm crashed ("Class PsalmPhar\Illuminate\Support\Facades\Facade not found")
+    on Laravel projects. Psalm auto-enables its Laravel, Symfony, PHPUnit, Mockery
+    plugins when composer.json requires the framework, and they need the installed
+    vendor/ tree. The generated config now sets loadLibraryPlugins="false". Taint
+    analysis does not depend on those plugins.
+
 1.5.2 - 2026-11-28
 ------------------
 Fixed

@@ -43,7 +43,11 @@ tool_run() {
   {
     printf '<?xml version="1.0"?>\n'
     printf '<psalm errorLevel="8" resolveFromConfigFile="false" findUnusedCode="false"'
-    printf ' findUnusedBaselineEntry="false" findUnusedVariablesAndParams="false">\n'
+    printf ' findUnusedBaselineEntry="false" findUnusedVariablesAndParams="false"'
+    # Psalm enables its Laravel, Symfony, PHPUnit... plugins whenever composer.json
+    # requires the framework, and they crash without the installed vendor/ tree.
+    printf ' loadLibraryPlugins="false"'
+    printf '>\n'
     printf '  <projectFiles>\n'
     sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' \
         -e 's#^\(.*\)$#    <file name="\1"/>#' "$list"
