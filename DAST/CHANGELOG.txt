@@ -1,0 +1,28 @@
+dastkit changelog
+=================
+
+Versions are MAJOR.MINOR.PATCH. The current version is in the VERSION file; it is
+shown by `dastkit version` and written into raw/_manifest.json of every scan.
+  MAJOR  a change that breaks existing config, output files or CLI use
+  MINOR  new features or options, compatible with existing config
+  PATCH  bug fixes only
+To release: edit VERSION, add an entry at the top of this file.
+
+Newest first.
+
+
+2.0.0 - 2026-11-28
+------------------
+Changed
+  - BREAKING: bin/dastkit.sh is now bin/dastkit, the same naming as sastkit. Update
+    any symlink (`ln -sf "$PWD/bin/dastkit" /usr/local/bin/dastkit`) and any script
+    or CI job that calls dastkit.sh.
+  - The version now lives in the VERSION file instead of inside the script.
+Added
+  - CHANGELOG.txt.
+
+1.1.0
+-----
+Baseline. The version before this changelog was kept: dastkit as a single
+bin/dastkit.sh script with the web, email and DNS tool registry, the planner,
+throttle profiles, and the shared report aggregator.

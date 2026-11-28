@@ -23,8 +23,6 @@
 
 set -u
 
-DK_VERSION="1.1.0"
-
 # Derived from this file's own location, not from $0, so it is right whether
 # bin/dastkit was executed, invoked through a symlink on PATH, or sourced by
 # the test suite. Symlinks are resolved first for the same reason: putting the
@@ -40,6 +38,11 @@ while [ -L "$dk_self" ]; do
 done
 DK_ROOT="$(cd "$(dirname "$dk_self")/.." && pwd -P)"
 unset dk_self dk_link
+# The version lives in one place, the VERSION file next to bin/ (MAJOR.MINOR.PATCH;
+# see CHANGELOG.txt). It is shown by `dastkit version` and the help banner, and
+# written into raw/_manifest.json of every scan.
+DK_VERSION="$(tr -d '[:space:]' < "$DK_ROOT/VERSION" 2>/dev/null)"
+[ -n "$DK_VERSION" ] || DK_VERSION="unknown"
 CFG="$DK_ROOT/config"
 TPL_DIR="$DK_ROOT/templates"
 REPORTS_DIR="$DK_ROOT/reports"
