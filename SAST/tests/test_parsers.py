@@ -22,7 +22,8 @@ def test_every_fixture_tool_contributes(loaded):
     """The same assertion `sastkit selftest` makes, at unit-test speed."""
     _findings, _runs, seen = loaded
     assert set(seen) == {"semgrep", "gosec", "bandit", "bearer", "hadolint",
-                         "gitleaks", "trivy", "grype", "osv", "trufflehog"}
+                         "gitleaks", "trivy", "grype", "osv", "trufflehog",
+                         "shellcheck"}
 
 
 # ---------------------------------------------------------------------------
@@ -73,6 +74,42 @@ def test_hadolint_is_read_as_a_low_severity_iac_finding(by_tool):
     assert f["category"] == "iac"
     assert f["severity"] == "low"
     assert f["file"] == "Dockerfile"
+
+
+def test_shellcheck_json_is_read_and_unquoted_expansion_gets_a_cwe(by_tool):
+    """ShellCheck has no SARIF, so its json1 is parsed natively. SC2046 is the
+    unquoted-substitution case, which the table files as argument injection."""
+    by_rule = {f["rule_id"]: f for f in by_tool["shellcheck"]}
+    f = by_rule["SC2046"]
+    assert f["category"] == "sast"
+    assert f["file"] == "scripts/deploy.sh" and f["start_line"] == 7
+    assert f["cwe"] == ["CWE-88"]
+    assert f["severity"] == "medium", "a warning on a CWE-mapped code is the injection kind"
+    assert f["help_uri"] == "https://www.shellcheck.net/wiki/SC2046"
+
+
+def test_shellcheck_codes_that_are_not_weaknesses_stay_without_a_cwe(by_tool):
+    """SC2115 and a parse error are not in the table, so they carry no CWE rather
+    than an invented one; the parse error is the only one that reaches medium."""
+    by_rule = {f["rule_id"]: f for f in by_tool["shellcheck"]}
+    assert by_rule["SC2115"]["cwe"] == []
+    assert by_rule["SC2115"]["severity"] == "low", "a warning with no CWE stays low"
+    assert by_rule["SC1072"]["cwe"] == []
+    assert by_rule["SC1072"]["severity"] == "medium"
+    assert {f["severity"] for f in by_tool["shellcheck"]} <= {"low", "medium"}
+
+
+def test_shellcheck_accepts_the_older_bare_list_format(ag):
+    got = ag.parse_shellcheck([{"file": "/src/a.sh", "line": 3, "level": "info",
+                               "code": 2086, "message": "Double quote."}])
+    assert got[0]["severity"] == "info" and got[0]["file"] == "a.sh"
+    assert got[0]["end_line"] == 3 and got[0]["cwe"] == ["CWE-88"]
+
+
+def test_an_empty_shellcheck_result_still_counts_as_a_tool_that_ran(tmp_path, ag):
+    (tmp_path / "shellcheck.json").write_text('{"comments":[]}')
+    findings, _runs, seen = ag.load_all(str(tmp_path))
+    assert findings == [] and seen == ["shellcheck"]
 
 
 def test_gitleaks_is_categorised_as_a_secret(by_tool):

@@ -8,7 +8,7 @@
 #
 # Sets SK_LANGS to a space-delimited list drawn from:
 #   python javascript typescript go ruby rails java php csharp rust
-#   terraform kubernetes docker cloudformation secrets-any
+#   shell terraform kubernetes docker cloudformation secrets-any
 
 sk_detect_stack() {
   local repo="$1"
@@ -56,6 +56,8 @@ sk_detect_stack() {
   _has '\.(cs|csproj|sln|vb)$'          && _add csharp
   _has '\.rs$'                          && _add rust
   _has '/Cargo\.toml$'                  && _add rust
+
+  _has '\.(sh|bash|ksh)$'               && _add shell
 
   _has '\.tf$'                          && _add terraform
   _has '\.tf\.json$'                    && _add terraform

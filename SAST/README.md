@@ -46,12 +46,17 @@ just produces a longer list. The value is in what the overlap tells you:
 | [TruffleHog](https://github.com/trufflesecurity/trufflehog) | Secrets | always | 800+ provider detectors, largely disjoint from Gitleaks |
 | [Checkov](https://www.checkov.io) | IaC | TF/K8s/CFN/Docker | Cross-resource graph policies |
 | [hadolint](https://github.com/hadolint/hadolint) | IaC | Dockerfiles | ShellCheck inside `RUN` instructions |
+| [ShellCheck](https://www.shellcheck.net) | SAST | shell scripts | Quoting and unsafe-expansion checks on `.sh` files themselves |
 
-Twelve of the fourteen are OSI-licensed and free for commercial use. Two are
+Thirteen of the fifteen are OSI-licensed and free for commercial use. Two are
 not: **Brakeman** is free to use but requires a paid licence for commercial use,
 and **Bearer** is Elastic-2.0, which forbids offering it as a hosted service.
 `SK_DISABLE="brakeman bearer"` drops both. [`NOTICE`](NOTICE) has the full table
 and the exact terms.
+
+ShellCheck reports `warning` and above by default; its info/style notes (chiefly
+unquoted-variable nits) are left out. `SK_SHELLCHECK_SEVERITY=info` or `style`
+brings them back.
 
 ---
 
@@ -676,6 +681,7 @@ fails if an image drifts out of the vendor's namespace:
 | njsscan | `opensecurity/njsscan` | OpenSecurity, as linked from njsscan's README |
 | Checkov | `bridgecrew/checkov` | Bridgecrew / Prisma Cloud, as linked from Checkov's README |
 | Brakeman | `presidentbeef/brakeman` | the Brakeman maintainer's own namespace, as linked from its README |
+| ShellCheck | `koalaman/shellcheck` | the ShellCheck project's own namespace |
 | Bandit | `ghcr.io/pycqa/bandit/bandit` | PyCQA — see below |
 
 Up to three images are built here, by `sastkit build`:
@@ -798,7 +804,7 @@ The orchestration code — everything in this repository — is **Apache-2.0**. 
 [`LICENSE`](LICENSE).
 
 The scanners are not redistributed here; sastkit pulls each as a published
-container image and invokes it, and each keeps its own licence. Twelve are
+container image and invokes it, and each keeps its own licence. Thirteen are
 OSI-approved and free for commercial use. The two that are not, **Brakeman**
 (free use, paid licence required for commercial use) and **Bearer**
 (Elastic-2.0, no hosted-service offering), are set out in full in

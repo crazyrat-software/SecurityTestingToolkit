@@ -1,0 +1,5 @@
+{"comments":[
+ {"file":"/src/scripts/deploy.sh","line":7,"endLine":7,"column":5,"endColumn":12,"level":"warning","code":2046,"message":"Quote this to prevent word splitting.","fix":null},
+ {"file":"/src/scripts/deploy.sh","line":9,"endLine":9,"column":8,"endColumn":12,"level":"warning","code":2115,"message":"Use \"${var:?}\" to ensure this never expands to /* .","fix":null},
+ {"file":"/src/scripts/deploy.sh","line":12,"endLine":12,"column":1,"endColumn":4,"level":"error","code":1072,"message":"Unexpected \"fi\". Fix any mentioned problems and try again.","fix":null}
+]}

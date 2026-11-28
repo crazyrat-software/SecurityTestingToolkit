@@ -11,6 +11,27 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+1.3.0 - 2026-11-28
+------------------
+Added
+  - ShellCheck: static analysis of shell scripts (*.sh, *.bash, *.ksh), run when a
+    shell stack is detected. Vendor image koalaman/shellcheck, no network. It has no
+    SARIF output, so its json1 is read directly by the aggregator; the unquoted
+    expansion codes (SC2046, SC2068, SC2086) are filed as CWE-88, SC2091/SC2029 as
+    CWE-78 and SC2294 as CWE-95, so they can corroborate Semgrep. Those warnings are
+    medium; other warnings are low and info/style are info. Like hadolint, a lone
+    ShellCheck finding scores under the default SK_MIN_CONFIDENCE and appears when
+    corroborated or with SK_MIN_CONFIDENCE_SHELLCHECK=0.
+  - SK_SHELLCHECK_SEVERITY (default warning): lowest ShellCheck severity reported.
+    The default leaves out info/style notes, chiefly SC2086.
+  - sastkit selftest scans with --min-confidence 0, so a lone low-precision tool can
+    still be shown to contribute.
+  - "shell" in stack detection; examples/vuln-app/scripts/deploy.sh for the selftest.
+Notes
+  - A .shellcheckrc in the scanned repository is ignored (--norc): the repository
+    does not choose which checks are run.
+
+
 1.2.0 - 2026-11-26
 ------------------
 Added

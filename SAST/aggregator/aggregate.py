@@ -106,7 +106,7 @@ TOOL_PRECISION = {
     "semgrep": 75, "checkov": 75,
     "bearer": 70, "brakeman": 70, "gitleaks": 70,
     "gosec": 65, "trufflehog": 65,
-    "bandit": 60, "njsscan": 60,
+    "bandit": 60, "njsscan": 60, "shellcheck": 60,
     "hadolint": 55,
     # --- dynamic (dastkit) ---
     # Same principle, applied to how much the tool actually observed. Reading a
@@ -133,7 +133,7 @@ TOOL_PRECISION = {
 CATEGORY_OF_TOOL = {
     # --- static (sastkit) ---
     "semgrep": "sast", "bearer": "sast", "bandit": "sast", "njsscan": "sast",
-    "gosec": "sast", "brakeman": "sast",
+    "gosec": "sast", "brakeman": "sast", "shellcheck": "sast",
     "trivy": "sca", "grype": "sca", "osv": "sca",
     "gitleaks": "secrets", "trufflehog": "secrets",
     "checkov": "iac", "hadolint": "iac",
@@ -169,6 +169,23 @@ BANDIT_CWE = {
     "B613": 94, "B614": 502,
     "B701": 94, "B702": 80, "B703": 80,
 }
+
+# ShellCheck's json1 carries an SC code and a message but no CWE. Only the codes
+# where the unquoted or unevaluated expansion is a way into a command line are
+# mapped; the rest (a missing shebang, an unused variable) are not weaknesses in
+# the CWE sense and stay unmapped rather than be given a made-up one. Words that
+# split or glob into extra arguments are argument injection (CWE-88).
+SHELLCHECK_CWE = {
+    2046: 88, 2068: 88, 2086: 88,      # unquoted expansions -> extra arguments
+    2091: 78, 2029: 78,                # executes output / expands on the wrong side of ssh
+    2294: 95,                          # eval over an expanded array
+}
+
+# ShellCheck's own levels. An "error" is mostly a construct that does not parse or
+# does not do what it says, not an exploitable defect, and a warning is usually a
+# robustness note; so none of them reach high. A warning on a code that maps to a
+# CWE (SHELLCHECK_CWE) is the injection-relevant kind and is a medium instead.
+SHELLCHECK_SEV = {"error": "medium", "warning": "low", "info": "info", "style": "info"}
 
 # Bearer, and several others, emit no CWE at all but do use descriptive rule ids
 # ("python_lang_weak_hash_md5") and titles. CWE is the only vocabulary shared
@@ -1069,6 +1086,35 @@ def parse_osv(doc, tool="osv"):
                     fix=fixed,
                     help_uri=f"https://osv.dev/vulnerability/{vid}" if vid else "",
                 ))
+    return findings
+
+
+def parse_shellcheck(doc, tool="shellcheck"):
+    """ShellCheck's `-f json1`: {"comments": [{file, line, endLine, level, code,
+    message, ...}]}. Plain `-f json` is a bare list of the same objects, which is
+    accepted too."""
+    comments = doc.get("comments") if isinstance(doc, dict) else doc
+    findings = []
+    for c in comments or []:
+        if not isinstance(c, dict):
+            continue
+        code = c.get("code")
+        rid = f"SC{code}" if code else ""
+        msg = str(c.get("message") or "").strip()
+        sline = int(c.get("line") or 0)
+        cwe = SHELLCHECK_CWE.get(code)
+        findings.append(new_finding(
+            tool,
+            rule_id=rid,
+            title=msg[:120] or rid,
+            description=f"{rid}: {msg}" if rid else msg,
+            severity=("medium" if cwe and str(c.get("level") or "").lower() == "warning"
+                      else SHELLCHECK_SEV.get(str(c.get("level") or "").lower(), "low")),
+            file=relpath(c.get("file")),
+            start_line=sline, end_line=int(c.get("endLine") or sline),
+            cwe=[f"CWE-{cwe}"] if cwe else [],
+            help_uri=f"https://www.shellcheck.net/wiki/{rid}" if rid else "",
+        ))
     return findings
 
 
@@ -2476,6 +2522,11 @@ def load_all(raw_dir):
             doc = read_json(path)
             if doc:
                 findings.extend(parse_osv(doc)); seen_tools.add("osv")
+
+        elif name == "shellcheck.json":
+            doc = read_json(path)
+            if doc:
+                findings.extend(parse_shellcheck(doc)); seen_tools.add("shellcheck")
 
         elif name == "trufflehog.jsonl":
             with open(path, "r", encoding="utf-8", errors="replace") as fh:

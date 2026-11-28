@@ -1,6 +1,6 @@
 """Correlation and scoring.
 
-The claim this toolkit makes is not "fourteen scanners" — it is that agreement
+The claim this toolkit makes is not "fifteen scanners" — it is that agreement
 between independent scanners is a usable signal. That claim lives entirely in
 `correlate`, `score` and `merge_cluster`. These tests hold it up.
 

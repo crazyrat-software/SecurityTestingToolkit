@@ -33,6 +33,7 @@ VENDOR_NAMESPACES = {
     "IMG_NJSSCAN":    ("opensecurity/njsscan:",),               # linked from njsscan's README
     "IMG_CHECKOV":    ("bridgecrew/checkov:",),                 # linked from Checkov's README
     "IMG_BRAKEMAN":   ("presidentbeef/brakeman:",),             # linked from Brakeman's README
+    "IMG_SHELLCHECK": ("koalaman/shellcheck:",),                # the project's own namespace
     "IMG_BANDIT_BASE": ("ghcr.io/pycqa/bandit/bandit:",),       # PyCQA
     # Docker Official Image
     "IMG_BUSYBOX":    ("busybox:",),

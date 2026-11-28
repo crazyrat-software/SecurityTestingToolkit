@@ -26,7 +26,7 @@ assert_eq "$SK_ROOT/config/repo-../sastkit.conf" "$(sk_repo_config_for '/x/..')"
 # value, in the one file — otherwise it is a hidden knob.
 for key in SK_REPORTS_DIR SK_TIMESTAMP_FORMAT SK_REPORT_SEVERITIES SK_REPORT_FULL \
            SK_REPORT_CONTEXT_LINES SK_REPORT_MAX_SNIPPET_LINES SK_REPORT_REDACT_SECRETS \
-           SK_REPORT_REVEAL_CHARS SK_SENSITIVE_RULES SK_SEMGREP_RULES SK_TRIVY_SCANNERS SK_TRUFFLEHOG_VERIFY SK_PIDS_LIMIT; do
+           SK_REPORT_REVEAL_CHARS SK_SENSITIVE_RULES SK_SEMGREP_RULES SK_TRIVY_SCANNERS SK_TRUFFLEHOG_VERIFY SK_SHELLCHECK_SEVERITY SK_PIDS_LIMIT; do
   assert_ok "$key is set in config/sastkit.conf" -- grep -q "^$key=" "$SK_ROOT/config/sastkit.conf"
 done
 

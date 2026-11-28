@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run every test that does not need Docker.
 #
-# The Docker-dependent proof — that each of the fourteen tools still finds what
+# The Docker-dependent proof — that each of the fifteen tools still finds what
 # it is supposed to find in a real repository — is `sastkit selftest`, which is
 # slower by three orders of magnitude and belongs in CI, not in the edit loop.
 #

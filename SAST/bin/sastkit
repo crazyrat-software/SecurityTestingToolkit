@@ -276,7 +276,7 @@ cmd_update() {
 # Every image variable, in the order they should appear in a lock file.
 SK_UPSTREAM_IMAGES="IMG_SEMGREP IMG_BEARER IMG_TRIVY IMG_GRYPE IMG_SYFT IMG_OSV \
                     IMG_GITLEAKS IMG_TRUFFLEHOG IMG_HADOLINT IMG_GOSEC IMG_NJSSCAN \
-                    IMG_CHECKOV IMG_BRAKEMAN IMG_BANDIT_BASE IMG_BUSYBOX"
+                    IMG_CHECKOV IMG_BRAKEMAN IMG_SHELLCHECK IMG_BANDIT_BASE IMG_BUSYBOX"
 
 # Resolve a tag to its immutable digest reference.
 #
@@ -724,7 +724,7 @@ cmd_scan() {
   export SK_PARALLEL SK_TOOL_TIMEOUT SK_PLATFORM SK_OFFLINE SK_AUTODETECT \
          SK_MEMORY SK_CPUS SK_PIDS_LIMIT SK_TMPFS_SIZE SK_EXCLUDES SK_USE_IGNOREFILE SK_DEBUG \
          SK_SEMGREP_RULES SK_SEMGREP_LANG_RULES SK_SEMGREP_UPLOAD SK_SEMGREP_SCAN_ALL SK_SEMGREP_REPO_NAME SK_SEMGREP_REPO_PREFIX \
-         SK_TRIVY_SCANNERS SK_MAVEN_REPO SK_TRUFFLEHOG_VERIFY
+         SK_TRIVY_SCANNERS SK_MAVEN_REPO SK_TRUFFLEHOG_VERIFY SK_SHELLCHECK_SEVERITY
   sk_require_docker
 
   # Refuse to scan a path that is not a directory we can safely mount, and
@@ -1038,12 +1038,14 @@ cmd_selftest() {
   # repository alone, rather than that being assumed from the mount flags.
   local before after
   before="$(sk_fingerprint "$sample")"
-  # --severity all: the assertions below are about what the tools found, so a
-  # narrowed report severity in the operator's config must not hide anything.
+  # --severity all and --min-confidence 0: the assertions below are about what the
+  # tools found, so a narrowed report severity or a confidence floor in the
+  # operator's config must not hide anything (a lone low-precision tool, such as
+  # ShellCheck or hadolint, scores under the default floor by design).
   # The sample must be scanned in full, whatever ignore files or config say:
   # .sastkitignore is switched off and semgrep applies no ignore files of its own.
   SK_USE_IGNOREFILE=0 SK_SEMGREP_SCAN_ALL=1 \
-    "$SK_ROOT/bin/sastkit" scan "$sample" --all-tools --severity all >/dev/null 2>&1
+    "$SK_ROOT/bin/sastkit" scan "$sample" --all-tools --severity all --min-confidence 0 >/dev/null 2>&1
   after="$(sk_fingerprint "$sample")"
 
   local findings; findings="$(sk_latest_run "$(sk_repo_dir_for "$sample")")/findings/findings.json"
@@ -1064,7 +1066,7 @@ cmd_selftest() {
 
   # Tools with nothing to find in this sample are excluded: gosec (no Go),
   # brakeman (no Rails), syft (inventory, not findings).
-  local expected="semgrep bearer bandit njsscan trivy grype osv gitleaks trufflehog checkov hadolint"
+  local expected="semgrep bearer bandit njsscan trivy grype osv gitleaks trufflehog checkov hadolint shellcheck"
   local expected_cats="sast sca secrets iac"
 
   info "Per-tool contribution"
