@@ -35,13 +35,14 @@ VENDOR_NAMESPACES = {
     "IMG_BRAKEMAN":   ("presidentbeef/brakeman:",),             # linked from Brakeman's README
     "IMG_SHELLCHECK": ("koalaman/shellcheck:",),                # the project's own namespace
     "IMG_PMD_BASE":   ("eclipse-temurin:",),                    # Docker Official Image
+    "IMG_PSALM_BASE": ("php:",),                                # Docker Official Image
     "IMG_BANDIT_BASE": ("ghcr.io/pycqa/bandit/bandit:",),       # PyCQA
     # Docker Official Image
     "IMG_BUSYBOX":    ("busybox:",),
 }
 
 # Built here, from the Dockerfiles in docker/ and aggregator/.
-BUILT_LOCALLY = {"IMG_BANDIT", "IMG_PMD", "IMG_REPORT", "IMG_BEARER_LOCAL", "IMG_TRIAGE"}
+BUILT_LOCALLY = {"IMG_BANDIT", "IMG_PMD", "IMG_PSALM", "IMG_REPORT", "IMG_BEARER_LOCAL", "IMG_TRIAGE"}
 
 # Namespaces that are other people's copies of somebody else's tool.
 KNOWN_THIRD_PARTY = ("zricethezav/",)   # Gitleaks' author's personal Docker Hub account

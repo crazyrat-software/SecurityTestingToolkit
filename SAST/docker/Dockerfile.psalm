@@ -1,0 +1,28 @@
+# Psalm, for PHP taint analysis.
+#
+# Vimeo publishes Psalm as a Composer package and as a self-contained psalm.phar
+# on each GitHub release, but no container image. This is built here from the
+# release phar on the Docker Official Image for PHP (the CLI variant), and the phar
+# is checked against a pinned SHA-256 before anything runs. PHP and the phar are
+# architecture-independent, so one pin serves amd64 and arm64.
+#
+# Bump PSALM_VERSION and PSALM_SHA256 together (config/sastkit.conf); the digest is
+# on the release's asset list at github.com/vimeo/psalm/releases.
+ARG BASE=php:8.4-cli
+FROM ${BASE}
+
+ARG PSALM_VERSION
+ARG PSALM_SHA256
+
+RUN test -n "$PSALM_VERSION" && test -n "$PSALM_SHA256" \
+ && mkdir -p /opt/psalm \
+ && curl -fsSL -o /opt/psalm/psalm.phar \
+      "https://github.com/vimeo/psalm/releases/download/${PSALM_VERSION}/psalm.phar" \
+ && echo "${PSALM_SHA256}  /opt/psalm/psalm.phar" | sha256sum -c - \
+ && php /opt/psalm/psalm.phar --version
+
+# Tools must be able to run against a read-only /src. memory_limit=-1 leaves the
+# limit to the container (SK_MEMORY), so running out is a clear OOM kill rather
+# than a PHP fatal.
+WORKDIR /src
+ENTRYPOINT ["php", "-d", "memory_limit=-1", "/opt/psalm/psalm.phar"]

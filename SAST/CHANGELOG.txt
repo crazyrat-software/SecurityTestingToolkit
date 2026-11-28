@@ -11,6 +11,25 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+1.5.0 - 2026-11-28
+------------------
+Added
+  - Psalm: PHP taint analysis, run when PHP is detected. Psalm has no published
+    image, so sastkit/psalm:local is built by `sastkit build` from the release phar
+    on php:8.4-cli, verified against PSALM_SHA256 (7.0.4). No network at scan time.
+    Only findings Psalm tags as security issues are kept; its type-checking notes
+    are dropped. Psalm numbers its rules, so findings are named by issue
+    (TaintedSql) and PSALM_CWE maps them (SQL 89, HTML 79, shell 78, file 22,
+    include 98, SSRF 918, unserialize 502, ...), which lets them corroborate Semgrep.
+  - SK_PSALM_THREADS, PSALM_VERSION, PSALM_SHA256, IMG_PSALM, IMG_PSALM_BASE.
+  - examples/vuln-app/src/index.php for the selftest.
+Fixed
+  - README: the image list lost its description of the aggregator image in 1.4.0.
+Notes
+  - The project's Composer dependencies are never installed, and vendor/ is
+    excluded by default, so flows through third-party code may be missed.
+
+
 1.4.0 - 2026-11-28
 ------------------
 Added

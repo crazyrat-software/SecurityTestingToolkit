@@ -2,7 +2,7 @@
 
 A SAST/SCA toolkit driven from macOS or Linux, executed entirely in containers.
 
-Sixteen open-source scanners run against a repository, their output is
+Seventeen open-source scanners run against a repository, their output is
 normalised into one schema, findings that describe the same defect are
 **correlated across tools**, and the result is scored by how many independent
 tools agree. Nothing is installed on the host beyond Docker, and the only host
@@ -46,10 +46,11 @@ just produces a longer list. The value is in what the overlap tells you:
 | [TruffleHog](https://github.com/trufflesecurity/trufflehog) | Secrets | always | 800+ provider detectors, largely disjoint from Gitleaks |
 | [Checkov](https://www.checkov.io) | IaC | TF/K8s/CFN/Docker | Cross-resource graph policies |
 | [hadolint](https://github.com/hadolint/hadolint) | IaC | Dockerfiles | ShellCheck inside `RUN` instructions |
+| [Psalm](https://psalm.dev) | SAST | PHP | Taint analysis: user input to SQL, HTML, shell, file and SSRF sinks |
 | [PMD](https://pmd.github.io) | SAST | Java | Error-prone patterns and hard-coded crypto keys/IVs, from source, no build needed |
 | [ShellCheck](https://www.shellcheck.net) | SAST | shell scripts | Quoting and unsafe-expansion checks on `.sh` files themselves |
 
-Fourteen of the sixteen are permissively or OSI-licensed and free for commercial use. Two are
+Fifteen of the seventeen are permissively or OSI-licensed and free for commercial use. Two are
 not: **Brakeman** is free to use but requires a paid licence for commercial use,
 and **Bearer** is Elastic-2.0, which forbids offering it as a hosted service.
 `SK_DISABLE="brakeman bearer"` drops both. [`NOTICE`](NOTICE) has the full table
@@ -683,10 +684,11 @@ fails if an image drifts out of the vendor's namespace:
 | Checkov | `bridgecrew/checkov` | Bridgecrew / Prisma Cloud, as linked from Checkov's README |
 | Brakeman | `presidentbeef/brakeman` | the Brakeman maintainer's own namespace, as linked from its README |
 | ShellCheck | `koalaman/shellcheck` | the ShellCheck project's own namespace |
+| Psalm | none published — built here (below) | the Psalm project's release phar, on the PHP Docker Official Image |
 | PMD | none published — built here (below) | the PMD project's release zip, on the Eclipse Temurin Docker Official Image |
 | Bandit | `ghcr.io/pycqa/bandit/bandit` | PyCQA — see below |
 
-Up to four images are built here, by `sastkit build`:
+Up to five images are built here, by `sastkit build`:
 
 - **`sastkit/bandit:local`** — PyCQA's official image plus `bandit[sarif]`. The
   vendor image ships without the packages behind `-f sarif`, which this toolkit
@@ -705,7 +707,16 @@ Up to four images are built here, by `sastkit build`:
   `PMD_VERSION` and `PMD_SHA256` in `config/sastkit.conf`; bump them together. Run
   `sastkit build` once; until then PMD is skipped with a warning. PMD reads only
   `.java` files and, by default, the `security` and `errorprone` rulesets
-  (`SK_PMD_RULESETS`). Its findings never rate above medium. which is this toolkit's own code.
+  (`SK_PMD_RULESETS`). Its findings never rate above medium.
+- **`sastkit/psalm:local`** — Psalm publishes a phar on each release but no image,
+  so `docker/Dockerfile.psalm` puts the release phar on `php:8.4-cli`, after
+  checking it against a pinned SHA-256. Version and checksum: `PSALM_VERSION` and
+  `PSALM_SHA256` in `config/sastkit.conf`. Run `sastkit build` once; until then
+  Psalm is skipped with a warning. Only its taint (security) findings are kept.
+  A scan never installs the project's Composer dependencies (the container has no
+  network, and `vendor/` is excluded by default), so a flow that passes through a
+  library Psalm cannot see into may be missed.
+- **`sastkit/report:local`** — the aggregator, which is this toolkit's own code.
 
 Where a vendor's entrypoint is a CI-action wrapper rather than the tool (gosec,
 Checkov), the tool script calls the binary directly with `SK_ENTRYPOINT`.
@@ -812,7 +823,7 @@ The orchestration code — everything in this repository — is **Apache-2.0**. 
 [`LICENSE`](LICENSE).
 
 The scanners are not redistributed here; sastkit pulls each as a published
-container image and invokes it, and each keeps its own licence. Fourteen are
+container image and invokes it, and each keeps its own licence. Fifteen are
 OSI-approved and free for commercial use. The two that are not, **Brakeman**
 (free use, paid licence required for commercial use) and **Bearer**
 (Elastic-2.0, no hosted-service offering), are set out in full in

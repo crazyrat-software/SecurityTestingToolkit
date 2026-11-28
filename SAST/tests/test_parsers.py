@@ -23,7 +23,7 @@ def test_every_fixture_tool_contributes(loaded):
     _findings, _runs, seen = loaded
     assert set(seen) == {"semgrep", "gosec", "bandit", "bearer", "hadolint",
                          "gitleaks", "trivy", "grype", "osv", "trufflehog",
-                         "shellcheck", "pmd"}
+                         "shellcheck", "pmd", "psalm"}
 
 
 # ---------------------------------------------------------------------------
@@ -120,6 +120,27 @@ def test_pmd_gets_a_cwe_it_never_emitted(by_tool):
     assert f["category"] == "sast"
     assert f["file"] == "src/main/java/Vuln.java" and f["start_line"] == 9
     assert f["severity"] == "medium"
+
+
+def test_psalm_findings_are_named_by_issue_not_by_number(by_tool):
+    """Psalm's SARIF calls the rule "244" and puts TaintedSql in its name; the name
+    is what a reader and the CWE table can use."""
+    f = next(f for f in by_tool["psalm"] if f["rule_id"] == "TaintedSql")
+    assert f["cwe"] == ["CWE-89"]
+    assert f["category"] == "sast"
+    assert f["file"] == "src/index.php" and f["start_line"] == 6
+    assert f["severity"] == "high"
+    assert {x["rule_id"] for x in by_tool["psalm"]} == {"TaintedSql", "TaintedShell"}
+
+
+def test_psalm_type_checking_notes_are_not_findings(raw_dir, ag):
+    """The fixture's SARIF also carries a PossiblyInvalidOperand note, as Psalm's
+    own does; only what it tags as security is a finding."""
+    import json
+    doc = json.loads((raw_dir / "psalm.sarif").read_text())
+    ids = {r["ruleId"] for r in doc["runs"][0]["results"]}
+    assert len(ids) == 3, "the fixture must contain the note for this test to mean anything"
+    assert len(ag.parse_sarif(doc, "psalm")) == 2
 
 
 def test_pmd_never_claims_high(ag):

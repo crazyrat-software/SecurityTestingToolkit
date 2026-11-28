@@ -1,6 +1,6 @@
 """Severity, CWE and path normalisation.
 
-CWE is the only vocabulary the sixteen tools share, and several of them do not
+CWE is the only vocabulary the seventeen tools share, and several of them do not
 speak it. Everything here is upstream of correlation: get any of it wrong and
 findings that describe one defect land in different buckets and never meet.
 """

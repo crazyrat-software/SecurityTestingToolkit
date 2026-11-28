@@ -17,6 +17,7 @@ actually turns on:
 | `gitleaks.sarif` | The same secret at the same location, without a digest — the two must still meet. |
 | `hadolint.sarif` | A lone low-severity finding from the lowest-precision tool: the confidence penalty, and what `--min-confidence` is expected to drop. |
 | `pmd.sarif` | A Java hard-coded key with no CWE in the SARIF (the PMD table supplies CWE-321), and an unclosed resource. |
+| `psalm.sarif` | Two taint findings (SQL, shell) addressed by Psalm's numeric rule ids, with the readable name only in the rule's `name`, plus one type-checking note that must be dropped. |
 | `shellcheck.json` | The one tool read from its own JSON rather than SARIF: an unquoted substitution (CWE-88, so medium), a warning with no CWE (stays low), and a parse error (medium). |
 | `sbom.cdx.json` | Two components, so the SBOM summary has something to count. |
 | `_manifest.json` | Tool status, including one `failed` — the report must lead with that. |

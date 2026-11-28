@@ -107,7 +107,7 @@ TOOL_PRECISION = {
     "bearer": 70, "brakeman": 70, "gitleaks": 70,
     "gosec": 65, "trufflehog": 65,
     "bandit": 60, "njsscan": 60, "shellcheck": 60,
-    "hadolint": 55, "pmd": 50,
+    "hadolint": 55, "pmd": 50, "psalm": 65,
     # --- dynamic (dastkit) ---
     # Same principle, applied to how much the tool actually observed. Reading a
     # published DNS record or completing a TLS handshake is near-deterministic;
@@ -133,7 +133,7 @@ TOOL_PRECISION = {
 CATEGORY_OF_TOOL = {
     # --- static (sastkit) ---
     "semgrep": "sast", "bearer": "sast", "bandit": "sast", "njsscan": "sast",
-    "gosec": "sast", "brakeman": "sast", "shellcheck": "sast", "pmd": "sast",
+    "gosec": "sast", "brakeman": "sast", "shellcheck": "sast", "pmd": "sast", "psalm": "sast",
     "trivy": "sca", "grype": "sca", "osv": "sca",
     "gitleaks": "secrets", "trufflehog": "secrets",
     "checkov": "iac", "hadolint": "iac",
@@ -177,6 +177,19 @@ PMD_CWE = {
     "HardCodedCryptoKey": 321, "InsecureCryptoIv": 329,
     "CloseResource": 772, "EmptyCatchBlock": 390,
     "AvoidUsingHardCodedIP": 547,
+}
+
+# Psalm's SARIF numbers its rules ("244") and puts the issue's name (TaintedSql)
+# in the rule's `name`; no CWE anywhere. Mapped from Psalm's taint issue types.
+# TaintedTextWithQuotes is output reaching an attribute-quoted HTML context, so it
+# is the same weakness as TaintedHtml and lands in the same CWE family.
+PSALM_CWE = {
+    "TaintedSql": 89, "TaintedHtml": 79, "TaintedTextWithQuotes": 79,
+    "TaintedShell": 78, "TaintedFile": 22, "TaintedInclude": 98,
+    "TaintedEval": 95, "TaintedCallable": 94, "TaintedUnserialize": 502,
+    "TaintedSSRF": 918, "TaintedHeader": 113, "TaintedLdap": 90,
+    "TaintedXpath": 643, "TaintedExtract": 621,
+    "TaintedUserSecret": 200, "TaintedSystemSecret": 200,
 }
 
 # ShellCheck's json1 carries an SC code and a message but no CWE. Only the codes
@@ -874,6 +887,14 @@ def parse_sarif(doc, tool):
             rule = rule or {}
             props = {**(rule.get("properties") or {}), **(res.get("properties") or {})}
 
+            if tool == "psalm":
+                # Psalm also reports type-checking notes, which are not findings
+                # here; only what it tags as a security issue is kept. And it
+                # identifies rules by number, so the readable name replaces it.
+                if "security" not in (props.get("tags") or []):
+                    continue
+                rid = rule.get("name") or rid
+
             sev = sev_from_cvss(props.get("security-severity"))
             if sev is None:
                 sev = norm_sev(
@@ -904,6 +925,10 @@ def parse_sarif(doc, tool):
             cwes |= cwes_from_relationships(rule)
             if not cwes and tool == "bandit":
                 mapped = BANDIT_CWE.get(rid.upper())
+                if mapped:
+                    cwes.add(f"CWE-{mapped}")
+            if not cwes and tool == "psalm":
+                mapped = PSALM_CWE.get(rid)
                 if mapped:
                     cwes.add(f"CWE-{mapped}")
             if not cwes and tool == "pmd":
@@ -2467,7 +2492,7 @@ def merge_cluster(cluster):
 SARIF_TOOLS = {
     "semgrep": "semgrep", "bearer": "bearer", "bandit": "bandit",
     "njsscan": "njsscan", "gosec": "gosec", "brakeman": "brakeman",
-    "checkov": "checkov", "hadolint": "hadolint", "pmd": "pmd", "gitleaks": "gitleaks",
+    "checkov": "checkov", "hadolint": "hadolint", "pmd": "pmd", "psalm": "psalm", "gitleaks": "gitleaks",
     "gitleaks-history": "gitleaks",
 }
 

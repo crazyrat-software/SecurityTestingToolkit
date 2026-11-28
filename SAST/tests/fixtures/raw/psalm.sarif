@@ -1,0 +1,300 @@
+{
+ "version": "2.1.0",
+ "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "name": "Psalm",
+     "informationUri": "https://psalm.dev",
+     "version": "7.0.4@fa5b1f6e665cb743838ffd865b8fc96207f9409f",
+     "rules": [
+      {
+       "id": "244",
+       "name": "TaintedSql",
+       "shortDescription": {
+        "text": "TaintedSql"
+       },
+       "properties": {
+        "tags": [
+         "security"
+        ]
+       },
+       "helpUri": "https://psalm.dev/244",
+       "help": {
+        "markdown": "# TaintedSql\n\nThis is a **security issue**, reported by [security analysis](https://psalm.dev/docs/security_analysis/): it flags a potential vulnerability.\n\nEmitted when user-controlled input can be p"
+       }
+      },
+      {
+       "id": "163",
+       "name": "PossiblyInvalidOperand",
+       "shortDescription": {
+        "text": "PossiblyInvalidOperand"
+       },
+       "properties": {
+        "tags": [
+         "maintainability"
+        ]
+       },
+       "helpUri": "https://psalm.dev/163",
+       "help": {
+        "markdown": "# PossiblyInvalidOperand\n\nEmitted when using a possibly invalid value as part of an operation (e.g. `+`, `.`, `^` etc.\n\n```php\n<?php\n\nfunction foo() : void {\n    $b = rand(0, 1) ? [] : 4;\n    echo $b "
+       }
+      },
+      {
+       "id": "246",
+       "name": "TaintedShell",
+       "shortDescription": {
+        "text": "TaintedShell"
+       },
+       "properties": {
+        "tags": [
+         "security"
+        ]
+       },
+       "helpUri": "https://psalm.dev/246",
+       "help": {
+        "markdown": "# TaintedShell\n\nThis is a **security issue**, reported by [security analysis](https://psalm.dev/docs/security_analysis/): it flags a potential vulnerability.\n\nEmitted when user-controlled input can be"
+       }
+      }
+     ]
+    }
+   },
+   "results": [
+    {
+     "ruleId": "244",
+     "message": {
+      "text": "Detected tainted SQL"
+     },
+     "level": "error",
+     "rank": 98,
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "src/index.php"
+        },
+        "region": {
+         "startLine": 6,
+         "endLine": 6,
+         "startColumn": 16,
+         "endColumn": 21
+        }
+       }
+      }
+     ],
+     "codeFlows": [
+      {
+       "message": {
+        "text": "Tracing the path from user input to insecure usage"
+       },
+       "threadFlows": [
+        {
+         "locations": [
+          {
+           "location": {
+            "physicalLocation": {
+             "artifactLocation": {
+              "uri": "src/index.php"
+             },
+             "region": {
+              "startLine": 5,
+              "endLine": 5,
+              "startColumn": 7,
+              "endColumn": 12
+             }
+            }
+           }
+          },
+          {
+           "location": {
+            "physicalLocation": {
+             "artifactLocation": {
+              "uri": "src/index.php"
+             },
+             "region": {
+              "startLine": 5,
+              "endLine": 5,
+              "startColumn": 7,
+              "endColumn": 12
+             }
+            }
+           }
+          },
+          {
+           "location": {
+            "physicalLocation": {
+             "artifactLocation": {
+              "uri": "src/index.php"
+             },
+             "region": {
+              "startLine": 5,
+              "endLine": 5,
+              "startColumn": 1,
+              "endColumn": 4
+             }
+            }
+           }
+          },
+          {
+           "location": {
+            "physicalLocation": {
+             "artifactLocation": {
+              "uri": "src/index.php"
+             },
+             "region": {
+              "startLine": 6,
+              "endLine": 6,
+              "startColumn": 22,
+              "endColumn": 62
+             }
+            }
+           }
+          },
+          {
+           "location": {
+            "physicalLocation": {
+             "artifactLocation": {
+              "uri": "src/index.php"
+             },
+             "region": {
+              "startLine": 6,
+              "endLine": 6,
+              "startColumn": 22,
+              "endColumn": 62
+             }
+            }
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "ruleIndex": 0
+    },
+    {
+     "ruleId": "246",
+     "message": {
+      "text": "Detected tainted shell code"
+     },
+     "level": "error",
+     "rank": 98,
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "src/index.php"
+        },
+        "region": {
+         "startLine": 10,
+         "endLine": 10,
+         "startColumn": 1,
+         "endColumn": 37
+        }
+       }
+      }
+     ],
+     "codeFlows": [
+      {
+       "message": {
+        "text": "Tracing the path from user input to insecure usage"
+       },
+       "threadFlows": [
+        {
+         "locations": [
+          {
+           "location": {
+            "physicalLocation": {
+             "artifactLocation": {
+              "uri": "src/index.php"
+             },
+             "region": {
+              "startLine": 10,
+              "endLine": 10,
+              "startColumn": 23,
+              "endColumn": 28
+             }
+            }
+           }
+          },
+          {
+           "location": {
+            "physicalLocation": {
+             "artifactLocation": {
+              "uri": "src/index.php"
+             },
+             "region": {
+              "startLine": 10,
+              "endLine": 10,
+              "startColumn": 23,
+              "endColumn": 28
+             }
+            }
+           }
+          },
+          {
+           "location": {
+            "physicalLocation": {
+             "artifactLocation": {
+              "uri": "src/index.php"
+             },
+             "region": {
+              "startLine": 10,
+              "endLine": 10,
+              "startColumn": 8,
+              "endColumn": 36
+             }
+            }
+           }
+          },
+          {
+           "location": {
+            "physicalLocation": {
+             "artifactLocation": {
+              "uri": "src/index.php"
+             },
+             "region": {
+              "startLine": 10,
+              "endLine": 10,
+              "startColumn": 8,
+              "endColumn": 36
+             }
+            }
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "ruleIndex": 2
+    },
+    {
+     "ruleId": "163",
+     "message": {
+      "text": "Cannot concatenate with a non-empty-array<int|string, array<int|string, mixed>|string>|string"
+     },
+     "level": "note",
+     "rank": 95,
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "src/index.php"
+        },
+        "region": {
+         "startLine": 6,
+         "endLine": 6,
+         "startColumn": 59,
+         "endColumn": 62
+        }
+       }
+      }
+     ],
+     "ruleIndex": 1
+    }
+   ]
+  }
+ ]
+}

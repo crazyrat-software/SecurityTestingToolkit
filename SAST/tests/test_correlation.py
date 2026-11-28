@@ -1,6 +1,6 @@
 """Correlation and scoring.
 
-The claim this toolkit makes is not "sixteen scanners" — it is that agreement
+The claim this toolkit makes is not "seventeen scanners" — it is that agreement
 between independent scanners is a usable signal. That claim lives entirely in
 `correlate`, `score` and `merge_cluster`. These tests hold it up.
 
@@ -85,6 +85,32 @@ def test_two_tools_on_one_line_with_family_cwes_merge(ag):
         finding(ag, "gosec", file="src/app.py", start_line=42, cwe=["CWE-78"],
                 title="Subprocess launched with tainted input", severity="high"),
     ]
+    assert len(clusters_of(ag, fs)) == 1
+
+
+def test_psalm_taint_corroborates_semgrep_on_the_same_sink(ag):
+    """The reason the CWE tables exist: neither Psalm nor PMD nor ShellCheck states
+    a CWE, so without one they could never agree with anybody."""
+    psalm = ag.parse_sarif({"runs": [{"tool": {"driver": {"name": "Psalm", "rules": [
+        {"id": "244", "name": "TaintedSql", "properties": {"tags": ["security"]}}]}},
+        "results": [{"ruleId": "244", "level": "error",
+                     "message": {"text": "Detected tainted SQL"},
+                     "locations": [{"physicalLocation": {
+                         "artifactLocation": {"uri": "file:///src/src/index.php"},
+                         "region": {"startLine": 6}}}]}]}]}, "psalm")
+    fs = psalm + [finding(ag, "semgrep", file="src/index.php", start_line=6,
+                          cwe=["CWE-89"], title="Tainted SQL string", severity="high")]
+    clusters = clusters_of(ag, fs)
+    assert len(clusters) == 1
+    assert {f["tool"] for f in clusters[0]} == {"psalm", "semgrep"}
+
+
+def test_shellcheck_unquoted_expansion_corroborates_a_shell_injection_finding(ag):
+    sc = ag.parse_shellcheck({"comments": [{"file": "/src/deploy.sh", "line": 7,
+                                            "level": "warning", "code": 2046,
+                                            "message": "Quote this."}]})
+    fs = sc + [finding(ag, "semgrep", file="deploy.sh", start_line=7, cwe=["CWE-78"],
+                       title="Command injection", severity="high")]
     assert len(clusters_of(ag, fs)) == 1
 
 
