@@ -8,7 +8,7 @@ the host beyond Docker (macOS or Linux).
 | Toolkit | Looks at | Entry point | Docs |
 |---|---|---|---|
 | [**sastkit**](SAST) | Source code and what ships with it: static analysis, dependencies, secrets, infrastructure as code | `SAST/bin/sastkit` | [SAST/README.md](SAST/README.md) |
-| [**dastkit**](DAST) | A running target: web applications and APIs, email and DNS configuration | `DAST/bin/dastkit.sh` | [DAST/README.md](DAST/README.md) |
+| [**dastkit**](DAST) | A running target: web applications and APIs, email and DNS configuration | `DAST/bin/dastkit` | [DAST/README.md](DAST/README.md) |
 
 Each toolkit wraps a set of open-source scanners, runs every one in its own
 sandboxed container, and merges what they report into a single result. Which
@@ -46,8 +46,8 @@ cd SAST && ./bin/sastkit update && ./bin/sastkit doctor
 ./bin/sastkit scan /path/to/repo
 
 # a running target
-cd DAST && ./bin/dastkit.sh init && ./bin/dastkit.sh doctor
-./bin/dastkit.sh scan example.com
+cd DAST && ./bin/dastkit init && ./bin/dastkit doctor
+./bin/dastkit scan example.com
 ```
 
 > dastkit sends real traffic. Get **written authorisation** before scanning any

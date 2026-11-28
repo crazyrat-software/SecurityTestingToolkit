@@ -5572,7 +5572,7 @@ def main():
     if kit == "dastkit":
         scan, findings, seen = load_all_dynamic(args.results)
         # The scan's own task list is the authority on what ran; the manifest
-        # only carries it when dastkit.sh wrote one.
+        # only carries it when dastkit wrote one.
         if not tool_status:
             tool_status = tool_status_from_tasks(scan.tasks)
         subject = manifest.get("repository") or scan.meta.get("TARGET") or "unknown"

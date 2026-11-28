@@ -41,7 +41,7 @@ overlap:
   report's tool-health table, and a failed tool puts a banner at the top of both
   editions. A scanner that silently contributed nothing is the most dangerous
   failure mode a pipeline like this has, so it is never hidden — and
-  `bin/dastkit.sh selftest` exists to catch it before an engagement does.
+  `bin/dastkit selftest` exists to catch it before an engagement does.
 
 ## Scope groups and tools
 
@@ -67,7 +67,7 @@ overlap:
 | [dnstwist](https://github.com/elceef/dnstwist) | `dnstwist` | dns | per domain | Registered look-alike domains — the infrastructure phishing runs from |
 | reverse DNS | `reverse` | dns | address, no domain | A PTR lookup, so "dns scope, IP target" is not an empty section |
 
-Every one of them is open source and free for commercial use. `./bin/dastkit.sh
+Every one of them is open source and free for commercial use. `./bin/dastkit
 tools` prints this table from the registry itself, so it cannot go stale.
 
 ---
@@ -81,8 +81,8 @@ still ships.
 
 ```bash
 git clone <this repo> dastkit && cd dastkit
-./bin/dastkit.sh init      # build the local images, pull the public ones, verify each
-./bin/dastkit.sh doctor    # check the host, the images and the tool registry
+./bin/dastkit init      # build the local images, pull the public ones, verify each
+./bin/dastkit doctor    # check the host, the images and the tool registry
 ```
 
 `init` builds six images from `templates/` and `report/`, pulls four more, and
@@ -97,7 +97,7 @@ safe — it is how you rebuild after editing a Dockerfile.
 Optionally put it on your PATH:
 
 ```bash
-ln -s "$PWD/bin/dastkit.sh" /usr/local/bin/dastkit
+ln -s "$PWD/bin/dastkit" /usr/local/bin/dastkit
 ```
 
 ### Before you scan anything
@@ -119,7 +119,7 @@ further, the shipped configuration does not.
 ## Use
 
 ```bash
-./bin/dastkit.sh scan example.com
+./bin/dastkit scan example.com
 ```
 
 That is the whole normal workflow. It is interactive by design, and walks
@@ -138,19 +138,19 @@ nothing.
 Non-interactive, for a scheduled run:
 
 ```bash
-./bin/dastkit.sh scan example.com --auto                     # scope=web,email,dns, no recon
-./bin/dastkit.sh scan example.com --scope web,email
-./bin/dastkit.sh scan 203.0.113.10 --scope web,dns --domain example.com
-./bin/dastkit.sh scan api.example.com --scope web --api-spec openapi.json
-./bin/dastkit.sh scan example.com --hosts "www.example.com mail.example.com"
-./bin/dastkit.sh scan example.com --auto --fail-on high --min-confidence 40
-./bin/dastkit.sh scan example.com --scope web --throttle   # WAF-friendly: see below
+./bin/dastkit scan example.com --auto                     # scope=web,email,dns, no recon
+./bin/dastkit scan example.com --scope web,email
+./bin/dastkit scan 203.0.113.10 --scope web,dns --domain example.com
+./bin/dastkit scan api.example.com --scope web --api-spec openapi.json
+./bin/dastkit scan example.com --hosts "www.example.com mail.example.com"
+./bin/dastkit scan example.com --auto --fail-on high --min-confidence 40
+./bin/dastkit scan example.com --scope web --throttle   # WAF-friendly: see below
 ```
 
 Recon on its own, when you want to decide the scope yourself:
 
 ```bash
-./bin/dastkit.sh recon example.com
+./bin/dastkit recon example.com
 ```
 
 It prints the discovered hosts, writes them to `reports/<target>/latest/hosts.txt`,
@@ -162,11 +162,11 @@ A full scan of several hosts is measured in hours, mostly in ZAP and Nikto. The
 runner is a resumable task queue, so it does not have to be one sitting:
 
 ```bash
-./bin/dastkit.sh list                 # every scan, with progress and PAUSED flags
-./bin/dastkit.sh status               # the latest scan: metadata, task table, last log tail
-./bin/dastkit.sh status example-com/20260909T101500Z
-./bin/dastkit.sh pause                # stop after the current task
-./bin/dastkit.sh resume               # pick up where it stopped
+./bin/dastkit list                 # every scan, with progress and PAUSED flags
+./bin/dastkit status               # the latest scan: metadata, task table, last log tail
+./bin/dastkit status example-com/20260909T101500Z
+./bin/dastkit pause                # stop after the current task
+./bin/dastkit resume               # pick up where it stopped
 ```
 
 `pause` sets a flag the runner checks between tasks *and* while polling a
@@ -183,12 +183,12 @@ pattern, not on payload — so the surest way to let a scan finish instead of
 getting cut off (or silently null-routed) partway through is to slow it down.
 
 ```bash
-./bin/dastkit.sh scan example.com --scope web --throttle
+./bin/dastkit scan example.com --scope web --throttle
 ```
 
 `--throttle` (same as setting `THROTTLE="1"` in `config/dastkit.conf`, if you
 want it on by default) pins every rate/delay knob to a conservative fixed
-value for the whole scan, in `apply_throttle_profile()` in `bin/dastkit.sh`:
+value for the whole scan, in `apply_throttle_profile()` in `bin/dastkit`:
 
 | Knob | What it paces |
 |---|---|
@@ -214,8 +214,8 @@ suspiciously empty one.
 ### Reports
 
 ```bash
-./bin/dastkit.sh report               # re-render the latest scan
-./bin/dastkit.sh report example-com/20260909T101500Z
+./bin/dastkit report               # re-render the latest scan
+./bin/dastkit report example-com/20260909T101500Z
 open reports/example-com/20260909T101500Z/report.html
 ```
 
@@ -226,13 +226,13 @@ target, so it is safe to run repeatedly — and it is what you run after editing
 ### Housekeeping
 
 ```bash
-./bin/dastkit.sh tools                # the registry: every tool and how it is planned
-./bin/dastkit.sh doctor               # host, images, registry, wordlists, pin state
-./bin/dastkit.sh config               # print every configuration file, annotated
-./bin/dastkit.sh pin / unpin          # freeze the pulled images to digests, or float again
-./bin/dastkit.sh selftest             # prove every web tool still finds things
-./bin/dastkit.sh clean                # remove leftover dastkit containers
-./bin/dastkit.sh clean <run> --all   # containers AND that scan's data and report
+./bin/dastkit tools                # the registry: every tool and how it is planned
+./bin/dastkit doctor               # host, images, registry, wordlists, pin state
+./bin/dastkit config               # print every configuration file, annotated
+./bin/dastkit pin / unpin          # freeze the pulled images to digests, or float again
+./bin/dastkit selftest             # prove every web tool still finds things
+./bin/dastkit clean                # remove leftover dastkit containers
+./bin/dastkit clean <run> --all   # containers AND that scan's data and report
 ```
 
 `clean` without `--all` never deletes evidence.
@@ -404,7 +404,7 @@ variables) — never from config. All settings are in `config/dastkit.conf`
 
 ```
 ┌── host (macOS or Linux) ────────────────────────────────────┐
-│  bin/dastkit.sh — orchestration only, no scanner installed  │
+│  bin/dastkit — orchestration only, no scanner installed  │
 └───────────────┬─────────────────────────────────────────────┘
                 │ docker run -d (one container per task, sequential)
 ┌───────────────▼─────────────────────────────────────────────┐
@@ -447,7 +447,7 @@ The aggregator is the one container that runs `--network none`: it reads files
 and needs nothing else, and the results directory is its only mount.
 
 Containers are named `dk-<run>-<tool>-<host>`, which is what lets
-`bin/dastkit.sh clean` find exactly its own leftovers and nothing else on your
+`bin/dastkit clean` find exactly its own leftovers and nothing else on your
 Docker host.
 
 ---
@@ -489,12 +489,12 @@ tool_scope="web"           # probe | web | email | dns
 tool_gate="host"           # host | domain | nodomain | apispec
 tool_image="$IMAGE_WEBSCAN"
 tool_precision=70          # must match report/aggregate.py
-tool_desc="One line, shown by ./bin/dastkit.sh tools"
+tool_desc="One line, shown by ./bin/dastkit tools"
 
 tool_run() { ... }         # sdir host logf [args] -> 0 done, 1 failed, 3 paused, 5 skipped
 ```
 
-Nothing else in `bin/dastkit.sh` knows any tool by name. The test suite then holds
+Nothing else in `bin/dastkit` knows any tool by name. The test suite then holds
 you to the rest: the id has to be unique, the metadata block complete, the
 declared precision and category have to match what `report/aggregate.py`
 believes, and the tool has to appear in the table above.
@@ -506,7 +506,7 @@ believes, and the tool has to appear in the table above.
 Everything is in `config/`, as plain `KEY="value"` bash. `config/dastkit.conf`
 holds the global settings; each tool has its own annotated file under
 `config/web/`, `config/email/` or `config/dns/`. They are read at the start of
-every command, and `./bin/dastkit.sh config` prints all of them with their comments.
+every command, and `./bin/dastkit config` prints all of them with their comments.
 Precedence, lowest to highest: `config/dastkit.conf` → the per-tool files →
 `config/images.lock` (written by `pin`) → environment → CLI flags.
 
@@ -540,7 +540,7 @@ model can still be passed without editing any code.
 
 ### Images and pinning
 
-`./bin/dastkit.sh pin` resolves the four pulled images to immutable digests and
+`./bin/dastkit pin` resolves the four pulled images to immutable digests and
 writes `config/images.lock`, which is loaded on top of the config — so a re-scan
 of the same target months later runs the same scanner builds. `unpin` deletes
 the lock and floats again; `doctor` says which state you are in.
@@ -648,7 +648,7 @@ the file on disk disagree. Editing `report/aggregate.py` is enough; there is no
 | Interaction | One command, no prompts | Interactive scope / recon / plan prompts |
 | Interruption | Re-run it | Pause and resume a task queue |
 | Isolation risk | Inbound: the repo under test is untrusted input | Outbound: the target is a third party you can disrupt |
-| Entry point | `bin/sastkit` | `bin/dastkit.sh` — same place |
+| Entry point | `bin/sastkit` | `bin/dastkit` — same place |
 | Tool registry | `tools/NN-<id>.sh` | `tools/NN-<id>.sh` — same shape |
 | Report | `report/aggregate.py` | the same file |
 | Extra output | SARIF from each tool, an SBOM | Every tool's raw output, kept |

@@ -2,7 +2,7 @@
 # Run every test that does not need docker.
 #
 # The docker-dependent proof — that each web tool still finds what it is
-# supposed to find against a live target — is `bin/dastkit.sh selftest`, which is
+# supposed to find against a live target — is `bin/dastkit selftest`, which is
 # slower by three orders of magnitude and belongs in CI, not in the edit loop.
 #
 #   tests/run.sh            everything

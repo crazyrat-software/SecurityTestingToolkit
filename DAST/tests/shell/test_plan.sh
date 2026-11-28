@@ -10,7 +10,7 @@ set -u
 DIR="$(cd "$(dirname "$0")" && pwd -P)"
 . "$DIR/harness.sh"
 ROOT="$(cd "$DIR/../.." && pwd -P)"
-DK_SOURCE_ONLY=1 . "$ROOT/bin/dastkit.sh"
+DK_SOURCE_ONLY=1 . "$ROOT/bin/dastkit"
 load_config
 
 TMP="$(mktemp -d)"

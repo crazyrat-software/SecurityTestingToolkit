@@ -18,7 +18,7 @@
 # review of the captured tool output before aggregation, and a triage of the
 # finished report-full.html afterwards. Both are off by default.
 #
-# See: ./bin/dastkit.sh help
+# See: ./bin/dastkit help
 # =============================================================================
 
 set -u
@@ -26,7 +26,7 @@ set -u
 DK_VERSION="1.1.0"
 
 # Derived from this file's own location, not from $0, so it is right whether
-# bin/dastkit.sh was executed, invoked through a symlink on PATH, or sourced by
+# bin/dastkit was executed, invoked through a symlink on PATH, or sourced by
 # the test suite. Symlinks are resolved first for the same reason: putting the
 # script on PATH with `ln -s` is the documented install, and BASH_SOURCE would
 # otherwise point at the symlink's directory rather than the checkout.
@@ -95,7 +95,7 @@ load_config() {
   for f in "$CFG"/web/*.conf "$CFG"/email/*.conf "$CFG"/dns/*.conf; do
     [ -f "$f" ] && . "$f"
   done
-  # Loaded last so it wins: `bin/dastkit.sh pin` writes image digests here, and
+  # Loaded last so it wins: `bin/dastkit pin` writes image digests here, and
   # `unpin` deletes it. See cmd_pin for what pinning does and does not freeze.
   [ -f "$CFG/images.lock" ] && . "$CFG/images.lock"
   # fallbacks (config files are the source of truth when present)
@@ -597,7 +597,7 @@ any_email_port() {
 
 # ------------------------------------------------------------- registry ----
 # Every tool is one file in tools/, named NN-<id>.sh, declaring a metadata block
-# and a tool_run function. Nothing else in bin/dastkit.sh knows the tools by name:
+# and a tool_run function. Nothing else in bin/dastkit knows the tools by name:
 # the plan is built by walking this directory, and the runner dispatches by
 # sourcing the file the plan recorded. Adding a tool is one file, and the test
 # suite holds it to the rest — the id has to be unique, the precision has to
