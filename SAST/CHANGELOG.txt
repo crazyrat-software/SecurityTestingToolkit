@@ -11,6 +11,30 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+1.6.0 - 2026-11-28
+------------------
+Added
+  - SK_PSALM_INSTALL=1: install the project's Composer dependencies for Psalm. A
+    separate container with network access runs `composer install` (no scripts or
+    plugins) in a scratch copy of the repository under raw/; Psalm then scans the
+    copy with no network and the copy is deleted. The repository is never written.
+    A package that cannot be downloaded becomes an empty placeholder, so a paid or
+    private package does not block the rest; SK_PSALM_COMPOSER_AUTH supplies
+    credentials. If the install fails, Psalm scans the repository as before.
+  - docker/psalm-laravel-taint.php: Laravel taint sources and sinks for Psalm,
+    loaded only when the dependencies were installed. Without them Psalm finds no
+    flows on Laravel code ($request->input() is not known to be user input), and its
+    own Laravel plugin cannot be used (it boots the application and crashes).
+  - IMG_PSALM_COMPOSER (composer:2): Composer, copied into the Psalm image.
+    Run `sastkit build` to rebuild it.
+Changed
+  - The Psalm image now has git, unzip and Composer, plus psalm-prepare and the
+    Laravel plugin.
+Notes
+  - On eshop (Laravel 12): 0 Psalm findings before, with the install and plugin the
+    missing-class errors fall from 2655 to 561 and two second-order SSRF flows
+    from request input are found.
+
 1.5.3 - 2026-11-28
 ------------------
 Fixed

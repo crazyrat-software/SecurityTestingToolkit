@@ -713,9 +713,7 @@ Up to five images are built here, by `sastkit build`:
   checking it against a pinned SHA-256. Version and checksum: `PSALM_VERSION` and
   `PSALM_SHA256` in `config/sastkit.conf`. Run `sastkit build` once; until then
   Psalm is skipped with a warning. Only its taint (security) findings are kept.
-  A scan never installs the project's Composer dependencies (the container has no
-  network, and `vendor/` is excluded by default), so a flow that passes through a
-  library Psalm cannot see into may be missed.
+  The same image carries Composer, used only when `SK_PSALM_INSTALL=1` (below).
 - **`sastkit/report:local`** — the aggregator, which is this toolkit's own code.
 
 Where a vendor's entrypoint is a CI-action wrapper rather than the tool (gosec,
@@ -798,6 +796,42 @@ then hold you to the rest: the category and precision you declare have to match
 what `aggregator/aggregate.py` believes, the image has to exist in
 `config/sastkit.conf`, the tool has to appear in the README table, and nothing may
 call `docker` outside the sandbox helper.
+
+### Psalm and PHP frameworks (`SK_PSALM_INSTALL`)
+
+Psalm follows user input to dangerous calls, but it only knows PHP's own sources
+(`$_GET`) and sinks. On a framework project it also needs the framework's classes,
+which live in `vendor/`, and a scan has none: nothing is installed and containers
+have no network. A Laravel app scanned that way is nearly invisible to Psalm: it
+resolves about 84% of the code and finds no taint flows at all, because
+`$request->input()` is not known to be user input.
+
+`SK_PSALM_INSTALL=1` (in `config/sastkit.conf`, a per-repo file or the environment)
+changes that, without touching the repository:
+
+1. A first container, **with network access**, copies the repository (minus `.git`,
+   `node_modules`, `vendor`) to a scratch directory under the run's `raw/` folder
+   and runs `composer install` there, with Composer scripts and plugins off:
+   packages are downloaded, none of their code is executed.
+2. The Psalm container then runs on that copy **with no network**, as every other
+   tool does, and the copy is deleted afterwards. Only a summary of the install
+   (`raw/.psalm-composer.log`) is kept.
+3. A package that cannot be downloaded (a paid or private one, with no credentials)
+   becomes an empty placeholder and the rest are installed. Point
+   `SK_PSALM_COMPOSER_AUTH` at a Composer `auth.json` (no space in the path) to
+   supply credentials; it is mounted read-only into the install container only.
+4. If the install fails altogether, Psalm scans the repository as it is and the
+   log says so.
+
+With the framework present, `docker/psalm-laravel-taint.php` teaches Psalm
+Laravel's sources (`Request::input/all/query/...`, `FormRequest::validated`) and
+sinks (raw SQL in `DB::` and the query builder, `Process`, `Http`/Guzzle URLs,
+file responses, redirects). Psalm's own Laravel plugin is not used: it boots the
+application and crashes without a real environment. The list is the common routes,
+not all of them; a clean Psalm result is not a clean bill of health.
+
+Trade-offs: the install sends the package names in your lock file to Packagist
+(and any private registry) and takes a minute or more; it is off by default.
 
 ## Limitations
 

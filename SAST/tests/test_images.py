@@ -36,6 +36,7 @@ VENDOR_NAMESPACES = {
     "IMG_SHELLCHECK": ("koalaman/shellcheck:",),                # the project's own namespace
     "IMG_PMD_BASE":   ("eclipse-temurin:",),                    # Docker Official Image
     "IMG_PSALM_BASE": ("php:",),                                # Docker Official Image
+    "IMG_PSALM_COMPOSER": ("composer:",),                       # Docker Official Image
     "IMG_BANDIT_BASE": ("ghcr.io/pycqa/bandit/bandit:",),       # PyCQA
     # Docker Official Image
     "IMG_BUSYBOX":    ("busybox:",),

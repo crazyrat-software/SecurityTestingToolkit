@@ -9,10 +9,21 @@
 # Bump PSALM_VERSION and PSALM_SHA256 together (config/sastkit.conf); the digest is
 # on the release's asset list at github.com/vimeo/psalm/releases.
 ARG BASE=php:8.4-cli
+ARG COMPOSER_IMAGE=composer:2
+FROM ${COMPOSER_IMAGE} AS composer
 FROM ${BASE}
 
 ARG PSALM_VERSION
 ARG PSALM_SHA256
+
+# Composer, for the opt-in dependency install (SK_PSALM_INSTALL): taken from the
+# Docker Official Image for Composer. git and unzip are what it needs to fetch
+# packages. Nothing here runs unless that option is on, and then only in a scratch
+# copy of the repository, never in the repository itself.
+COPY --from=composer /usr/bin/composer /usr/local/bin/composer
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git unzip \
+ && rm -rf /var/lib/apt/lists/*
 
 RUN test -n "$PSALM_VERSION" && test -n "$PSALM_SHA256" \
  && mkdir -p /opt/psalm \
@@ -26,6 +37,10 @@ RUN test -n "$PSALM_VERSION" && test -n "$PSALM_SHA256" \
 # <root>/../../autoload.php, which for the /src mount is /autoload.php: an empty
 # one there satisfies the check, and Psalm's phar needs no autoloader of its own.
 RUN echo '<?php' > /autoload.php
+
+COPY psalm-prepare.sh /usr/local/bin/psalm-prepare
+COPY psalm-laravel-taint.php /opt/psalm/laravel-taint.php
+RUN chmod 0755 /usr/local/bin/psalm-prepare
 
 # Tools must be able to run against a read-only /src. memory_limit=-1 leaves the
 # limit to the container (SK_MEMORY), so running out is a clear OOM kill rather
