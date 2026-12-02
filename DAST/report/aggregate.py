@@ -1449,7 +1449,15 @@ class DynamicScan:
                 break  # truncated final object: keep what was complete
             objs.append(obj)
         if not objs:
-            warn("could not parse %s: no complete JSON object" % os.path.basename(path))
+            name = os.path.basename(path)
+            if not text.strip(" \t\r\n,[]"):
+                # Just '[': WhatWeb opened its log and was stopped (timeout, or the
+                # target never answered) before it wrote a single result.
+                warn("%s holds no result: WhatWeb got no answer from the target "
+                     "before it stopped (timeout or blocked)" % name)
+            else:
+                warn("could not parse %s: no JSON object found, file starts with %r"
+                     % (name, text[:80]))
             return None
         return objs
 

@@ -120,6 +120,19 @@ def test_whatweb_recovers_from_truncated_json(ag, tmp_path, capsys, text, expect
     assert "could not parse" not in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("text, needle", [
+    ("[", "no answer from the target"),
+    ("[\n", "no answer from the target"),
+    ("ERROR: Unable to connect", "starts with 'ERROR"),
+])
+def test_whatweb_empty_or_junk_file_is_explained(ag, tmp_path, capsys, text, needle):
+    path = tmp_path / "whatweb-h-1.json"
+    path.write_text(text)
+    scan = ag.DynamicScan.__new__(ag.DynamicScan)
+    assert scan.parse_whatweb(str(path)) == []
+    assert needle in capsys.readouterr().err
+
+
 def test_wafw00f_says_how_to_read_the_other_web_results(loaded):
     _scan, findings, _seen = loaded
     hit = by_tool(findings, "wafw00f")[0]

@@ -11,6 +11,14 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+2.0.3 - 2026-12-02
+------------------
+Fixed
+  - A WhatWeb log holding only '[' (WhatWeb stopped before the target answered) was
+    reported as the misleading "no complete JSON object". The warning now says that
+    WhatWeb got no answer, and for any other unreadable file it shows how the file
+    starts.
+
 2.0.2 - 2026-12-02
 ------------------
 Fixed
