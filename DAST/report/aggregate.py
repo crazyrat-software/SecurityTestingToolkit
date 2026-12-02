@@ -1421,8 +1421,40 @@ class DynamicScan:
                     remediation=remediation_for(message)))
         return out
 
+    @staticmethod
+    def _whatweb_json(path):
+        """WhatWeb's --log-json is not always valid JSON: a run cut short by the
+        timeout leaves the opening '[' without its closing ']', and a redirect can
+        leave several objects with stray commas. Recover every complete object."""
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                text = fh.read().strip()
+        except OSError as exc:
+            warn("could not read %s: %s" % (os.path.basename(path), exc))
+            return None
+        if not text:
+            return None
+        try:
+            return json.loads(text)
+        except ValueError:
+            pass
+        dec, i, objs = json.JSONDecoder(), 0, []
+        while i < len(text):
+            if text[i] in " \t\r\n,[]":
+                i += 1
+                continue
+            try:
+                obj, i = dec.raw_decode(text, i)
+            except ValueError:
+                break  # truncated final object: keep what was complete
+            objs.append(obj)
+        if not objs:
+            warn("could not parse %s: no complete JSON object" % os.path.basename(path))
+            return None
+        return objs
+
     def parse_whatweb(self, path):
-        doc = self._json(path)
+        doc = self._whatweb_json(path)
         if doc is None:
             return []
         out = []

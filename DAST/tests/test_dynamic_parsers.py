@@ -104,6 +104,22 @@ def test_whatweb_contributes_context_not_vulnerabilities(loaded):
     assert any("nginx: 1.18.0" in e for e in hit["evidence"])
 
 
+@pytest.mark.parametrize("text, expected", [
+    # killed by the timeout: no closing bracket, trailing comma
+    ('[{"target":"http://a","plugins":{"X":{}}},\n', 1),
+    # a redirect leaves several objects, the last one cut off mid-write
+    ('[{"target":"http://a","plugins":{}},\n{"target":"http://b","plugins":{}},\n{"tar', 2),
+    # bare concatenated objects
+    ('{"target":"http://a","plugins":{}}\n{"target":"http://b","plugins":{}}', 2),
+])
+def test_whatweb_recovers_from_truncated_json(ag, tmp_path, capsys, text, expected):
+    path = tmp_path / "whatweb-h-1.json"
+    path.write_text(text)
+    scan = ag.DynamicScan.__new__(ag.DynamicScan)
+    assert len(scan.parse_whatweb(str(path))) == expected
+    assert "could not parse" not in capsys.readouterr().err
+
+
 def test_wafw00f_says_how_to_read_the_other_web_results(loaded):
     _scan, findings, _seen = loaded
     hit = by_tool(findings, "wafw00f")[0]

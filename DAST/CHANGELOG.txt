@@ -11,6 +11,14 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+2.0.2 - 2026-12-02
+------------------
+Fixed
+  - "could not parse whatweb-<host>-<n>.json": WhatWeb's --log-json is left without its
+    closing ']' when the run is cut short by the timeout, and can hold stray commas or
+    a half-written last object after a redirect. The parser now recovers every
+    complete object instead of dropping the file.
+
 2.0.1 - 2026-12-02
 ------------------
 Fixed
