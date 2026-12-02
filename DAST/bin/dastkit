@@ -1181,6 +1181,7 @@ finish_scan() { # sdir
   summary "$sdir"
   log "building the report set ..."
   local rc=0
+  mkdir -p "$LOGS_DIR"
   : > "$LOGS_DIR/report-$(scan_id "$sdir").log"
   build_reports "$sdir" || rc=$?
   # Exit 2 is the --fail-on gate tripping. The report was written and is the
@@ -1697,6 +1698,7 @@ cmd_report() {
 
   if [ -n "$claude_only" ]; then
     [ -d "$sdir/raw" ] || die "no raw output in $sdir"
+    mkdir -p "$LOGS_DIR"
     : > "$LOGS_DIR/report-$(scan_id "$sdir").log"
     # The first pass writes report-full.html, which triage reads.
     [ "$claude_only" = "triage" ] && [ ! -f "$sdir/report-full.html" ] && {

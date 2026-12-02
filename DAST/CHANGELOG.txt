@@ -11,6 +11,13 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+2.0.1 - 2026-12-02
+------------------
+Fixed
+  - Report generation failed with "No such file or directory" when the logs/ folder
+    did not exist (it was only created by `dastkit init`). It is now created before
+    the report log is written, in a normal scan and in the report-only path.
+
 2.0.0 - 2026-11-28
 ------------------
 Changed
