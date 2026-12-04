@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # sastkit — repository stack detection.
 #
 # Runs on the host and only reads file *names* (plus a handful of one-line

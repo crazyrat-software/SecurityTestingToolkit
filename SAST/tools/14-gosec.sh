@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # gosec — Go-specific rules driven by the real type checker, so it resolves
 # things a pattern matcher cannot (e.g. which io.Writer a tainted value reaches).
 # shellcheck disable=SC2034  # every tool_* field is read by bin/sastkit after sourcing

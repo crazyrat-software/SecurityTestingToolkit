@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # subfinder — passive subdomain discovery across many public sources.
 #
 # Sends nothing to the target. That is what makes it the right first task: the

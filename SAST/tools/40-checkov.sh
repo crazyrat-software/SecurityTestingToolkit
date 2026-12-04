@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Checkov — the deepest IaC policy set here (Terraform, CloudFormation, K8s,
 # Helm, ARM, Dockerfile, GitHub Actions), including graph checks that need
 # cross-resource context rather than single-file pattern matching.

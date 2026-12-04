@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # ZAP API scan — endpoint-by-endpoint testing driven by an OpenAPI spec.
 #
 # Planned only when --api-spec was given. A crawler cannot find the routes of an

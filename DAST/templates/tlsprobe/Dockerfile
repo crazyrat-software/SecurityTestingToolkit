@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # dastkit local TLS / post-quantum probe image (multi-arch, native arm64/amd64)
 #
 # Source policy: the TLS stack is OpenSSL from Debian stable, which carries the

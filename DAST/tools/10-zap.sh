@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # OWASP ZAP full scan — spider, then active scan, per discovered URL.
 #
 # The only tool in the kit that crawls the application and then attacks what it

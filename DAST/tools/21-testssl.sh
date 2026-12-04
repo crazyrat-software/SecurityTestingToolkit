@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # testssl.sh — a full TLS audit of each open mail service.
 #
 # Grades its own findings, and the grading is a direct observation of what the

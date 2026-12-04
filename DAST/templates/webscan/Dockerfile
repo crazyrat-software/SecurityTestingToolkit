@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # dastkit local web/email active-testing image (multi-arch, native arm64/amd64)
 # Bundles several small, single-purpose open-source scanners that share a
 # debian base. No ENTRYPOINT: dastkit invokes each tool by full command.

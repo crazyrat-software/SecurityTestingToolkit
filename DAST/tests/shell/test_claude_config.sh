@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # The report and Claude settings: defaults, the severity list and the backend check.
 set -u
 DIR="$(cd "$(dirname "$0")" && pwd -P)"

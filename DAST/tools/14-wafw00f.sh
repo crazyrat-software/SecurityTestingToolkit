@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # wafw00f — is anything filtering the traffic the other web tools send?
 #
 # This is the tool that decides how the rest of the web scope should be read. If

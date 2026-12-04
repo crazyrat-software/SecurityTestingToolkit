@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Builds a scratch copy of the repository with its Composer dependencies
 # installed, so Psalm can see the framework (Laravel, Symfony...) and know which
 # calls take user input and which are dangerous. Runs only when SK_PSALM_INSTALL=1,

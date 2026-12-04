@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Gitleaks — entropy plus ~150 provider-specific patterns, over the working tree
 # and, when a .git directory is present, the history as well. A rotated secret
 # still living in an old commit is the case this catches and file scanners miss.

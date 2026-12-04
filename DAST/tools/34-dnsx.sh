@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # dnsx — fast, rate-limited validation of the record set.
 #
 # Reads the same zone dnsrecon and nmap read, independently, so the three can be

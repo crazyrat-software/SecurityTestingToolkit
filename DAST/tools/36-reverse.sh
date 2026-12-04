@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Reverse DNS — the whole of the DNS scope when the target is a bare IP.
 #
 # Planned only when no domain is known, because every other DNS task needs a

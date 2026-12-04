@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # dastkit local theHarvester image (multi-arch, native arm64/amd64)
 #
 # Source policy: installed from the official upstream repository maintained by

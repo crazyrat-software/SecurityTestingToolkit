@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """Severity, CWE and path normalisation.
 
 CWE is the only vocabulary the seventeen tools share, and several of them do not

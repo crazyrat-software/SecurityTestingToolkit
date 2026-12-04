@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Does a copy of this checkout, in an unfamiliar location, still work?
 #
 # This exists because it did not. `bin/sastkit` carried a hardcoded

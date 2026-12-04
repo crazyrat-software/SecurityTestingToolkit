@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Claude (review tool and triage): Claude Code, plus the one script that drives both.
 #
 # triage.py is baked in rather than bind-mounted, so the only host paths a

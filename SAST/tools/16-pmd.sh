@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # PMD — rule-based static analysis of Java source. Its security category is small
 # (hard-coded crypto keys, fixed IVs); the rest of its value is the error-prone
 # patterns (unclosed resources, swallowed exceptions) that sit next to security

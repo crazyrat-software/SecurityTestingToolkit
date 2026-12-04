@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # njsscan — Node/Express-aware rules (template injection, insecure middleware
 # configuration, Express-specific sinks) that generic rulesets tend to miss.
 # shellcheck disable=SC2034  # every tool_* field is read by bin/sastkit after sourcing

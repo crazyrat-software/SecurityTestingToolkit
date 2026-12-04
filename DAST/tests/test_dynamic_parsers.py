@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """One test per dynamic parser, against checked-in samples of real tool output.
 
 A DAST parser fails in a way that is almost invisible: the tool ran, the file is

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # tlspqc — TLS posture and post-quantum readiness of every TLS port.
 #
 # The question it answers is the one a 2026 reader asks first: is the key

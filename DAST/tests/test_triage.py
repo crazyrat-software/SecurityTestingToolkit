@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """The two Claude roles for a dynamic scan - a review tool that reads the captured
 tool output, and triage that reads report-full.html only - the runner
 (triage/triage.py) and their fold-in to the report (aggregate.py --claude-review /

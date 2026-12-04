@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Trivy — SCA, secrets, IaC misconfiguration and licences in one pass, backed by
 # Aqua's own advisory database. One of three independent vulnerability sources.
 # shellcheck disable=SC2034  # every tool_* field is read by bin/sastkit after sourcing

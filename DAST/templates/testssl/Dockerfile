@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # dastkit local testssl.sh image (multi-arch, native arm64/amd64)
 #
 # Source policy: cloned from the official upstream repository maintained by

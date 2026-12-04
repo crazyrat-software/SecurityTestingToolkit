@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """The shared aggregator, end to end, on a dastkit scan.
 
 These run `main()` exactly as the container does, against a results directory

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """dastkit Claude — two separate, optional roles, run inside the dastkit claude container.
 
   review   Claude as an analyst of the scan's captured output. It reads the raw

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """Reading each tool's native output.
 
 A parser that quietly returns nothing looks exactly like a clean repository —

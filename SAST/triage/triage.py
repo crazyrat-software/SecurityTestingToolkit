@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """sastkit Claude — two separate, optional roles, run inside the sastkit claude container.
 
   review   Claude as a code-review TOOL. It reads the whole repository (read-only:

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """tlsprobe - TLS and post-quantum (PQC) readiness probe for dastkit.
 
 One endpoint per run. It drives the container's own OpenSSL 3.5 `s_client`

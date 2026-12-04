@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # ShellCheck — static analysis of shell scripts: quoting and word-splitting
 # mistakes, unsafe `rm -rf "$var/"`, command substitution in the wrong place.
 # Nothing else here reads .sh files as code (hadolint only sees the RUN lines of

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Psalm — PHP taint analysis. Follows user input ($_GET, $_POST, ...) through the
 # program to SQL, HTML, shell, file, include and SSRF sinks, which is dataflow the
 # pattern-based tools only approximate. Only the security (taint) findings are

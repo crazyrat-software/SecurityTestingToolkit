@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # dastkit local python tools image (multi-arch, native arm64/amd64)
 #
 # Source policy: every tool comes from its creator's own official channel.

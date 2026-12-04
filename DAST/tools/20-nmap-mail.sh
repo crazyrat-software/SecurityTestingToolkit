@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # nmap NSE against the mail services — the checks that need a protocol dialogue.
 #
 # smtp-open-relay and smtp-enum-users are the two findings in the email scope

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Bearer — dataflow-oriented SAST with a privacy/sensitive-data lens. Overlaps
 # Semgrep on injection classes (useful corroboration) but is the only tool here
 # that tracks PII reaching logs, third parties, or storage.

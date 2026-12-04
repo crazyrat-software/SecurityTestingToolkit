@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # dastkit local nmap image (multi-arch, native arm64/amd64)
 #
 # Source policy: nmap is built from the official upstream release tarball

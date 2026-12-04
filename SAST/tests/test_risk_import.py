@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """findings/adversarial-risks.md: the findings grouped into risks, for editing and
 for import by an agent with the Adversarial MCP server."""
 import json

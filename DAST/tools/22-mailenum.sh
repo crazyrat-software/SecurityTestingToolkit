@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # mailenum — comparative account enumeration over SMTP, IMAP and POP3.
 #
 # Bundled with dastkit rather than borrowed, because the method matters: every

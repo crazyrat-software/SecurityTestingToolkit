@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Nikto — the long tail of stale server files, default paths and bad methods.
 #
 # The noisiest tool in either kit, and deliberately kept: nothing else carries a

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """The aggregator is one module, shared with sastkit.
 
 This is the file that lets the two toolkits merge later without reconciling two

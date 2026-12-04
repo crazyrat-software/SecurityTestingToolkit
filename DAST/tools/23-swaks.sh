@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # swaks — what the SMTP service actually advertises, negotiated live.
 #
 # Always --quit-after AUTH: the session ends before MAIL FROM, so no message is

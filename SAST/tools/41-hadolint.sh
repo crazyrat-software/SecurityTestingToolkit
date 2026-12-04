@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # hadolint — Dockerfile linting. Overlaps Checkov and Trivy on a few rules; its
 # own contribution is the shell-level checks (embedded ShellCheck) inside RUN
 # instructions, which nothing else here looks at.

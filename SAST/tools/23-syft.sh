@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Syft — produces the SBOM. Not a scanner: its job is the inventory that makes
 # the SCA findings auditable, and the artefact you hand to anyone asking "what
 # is actually in this build".

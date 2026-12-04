@@ -1,4 +1,6 @@
 <?php
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 // Taint knowledge for Laravel, which Psalm does not have of its own.
 //
 // Psalm's built-in sources are PHP's superglobals and its built-in sinks are PHP's

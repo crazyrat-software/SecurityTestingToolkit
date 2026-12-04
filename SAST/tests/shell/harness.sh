@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Minimal assertion harness for the shell-side tests.
 #
 # No bats, no external dependency: these tests guard the security boundary and

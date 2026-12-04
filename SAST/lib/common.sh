@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # sastkit — shared helpers. Sourced by bin/sastkit.
 # Written for bash 3.2 (the version macOS ships): no associative arrays,
 # no `mapfile`, no `${var,,}`.

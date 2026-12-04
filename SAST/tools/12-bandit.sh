@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Bandit — Python-specific AST checks. Narrower than Semgrep but catches a
 # different slice (weak crypto choices, subprocess/shell patterns, assert use).
 # shellcheck disable=SC2034  # every tool_* field is read by bin/sastkit after sourcing

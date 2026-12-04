@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # OSV-Scanner — queries OSV.dev, which aggregates upstream ecosystem advisories
 # (GHSA, PyPA, RustSec, Go vulndb). Third independent source, and usually the
 # fastest to carry a new advisory.

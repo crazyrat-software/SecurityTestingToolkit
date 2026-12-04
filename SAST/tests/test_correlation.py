@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """Correlation and scoring.
 
 The claim this toolkit makes is not "seventeen scanners" — it is that agreement

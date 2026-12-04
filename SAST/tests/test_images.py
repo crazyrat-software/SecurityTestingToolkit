@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """Where every container image comes from.
 
 The rule: a scanner runs from its vendor's own published image, at the location

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # TruffleHog — a detector set largely disjoint from Gitleaks', so agreement
 # between the two is a strong signal and disagreement is worth a human look.
 #

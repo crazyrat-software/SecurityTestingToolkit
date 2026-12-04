@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Brakeman — Rails-aware taint analysis. Gated on an actual Rails app because
 # it is both useless and noisy on plain Ruby.
 # shellcheck disable=SC2034  # every tool_* field is read by bin/sastkit after sourcing

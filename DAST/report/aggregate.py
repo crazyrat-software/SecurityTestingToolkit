@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """The shared sastkit / dastkit aggregator.
 
 One module, byte-identical in both toolkits, so that a finding means the same

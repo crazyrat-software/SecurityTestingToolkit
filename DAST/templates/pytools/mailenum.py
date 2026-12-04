@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """mailenum - stdlib-only SMTP/IMAP/POP3 user enumeration for dastkit.
 
 Comparative enumeration: every candidate user is tested and the server

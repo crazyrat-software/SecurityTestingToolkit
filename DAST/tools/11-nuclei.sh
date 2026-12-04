@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Nuclei — community template matching against the same URLs ZAP is given.
 #
 # Independent of ZAP in both corpus and method: ZAP derives its attacks from

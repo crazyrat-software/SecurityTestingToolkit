@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Grype — Anchore's vulnerability matcher. Second independent advisory source;
 # where Grype and Trivy disagree on a package the report flags it rather than
 # silently picking one.

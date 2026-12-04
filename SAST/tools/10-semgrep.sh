@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # Semgrep — multi-language pattern/dataflow SAST. The broadest single source of
 # findings in the kit, so its results are the spine the others corroborate.
 # shellcheck disable=SC2034  # every tool_* field is read by bin/sastkit after sourcing

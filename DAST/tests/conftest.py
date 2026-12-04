@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 """Shared fixtures for the aggregator tests.
 
 `report/aggregate.py` is not a package and has no importable name — it is

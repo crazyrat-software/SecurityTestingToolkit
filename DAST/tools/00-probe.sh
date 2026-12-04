@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # nmap port probe — the task every other task is planned from.
 #
 # A TCP connect scan (-sT), deliberately: a SYN scan needs CAP_NET_RAW, and the

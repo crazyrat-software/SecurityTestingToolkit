@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # checkdmarc — the domain's published mail posture: SPF, DMARC, MTA-STS, DNSSEC.
 #
 # A per-domain check rather than a per-host one, and the only tool here that

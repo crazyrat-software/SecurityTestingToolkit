@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # dnsrecon — standard records, zone transfer, SRV, and dictionary brute force.
 #
 # Fans out into one task per record type in DNSRECON_TYPES, so a brute force

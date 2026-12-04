@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # PMD for Java source analysis.
 #
 # The PMD project publishes release archives but no container image, so this is

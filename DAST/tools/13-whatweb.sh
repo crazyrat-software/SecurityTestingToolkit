@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # WhatWeb — what the application is built from.
 #
 # Contributes no vulnerabilities of its own; it contributes the context that

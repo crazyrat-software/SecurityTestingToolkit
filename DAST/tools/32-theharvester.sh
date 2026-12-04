@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
 # theHarvester — OSINT: certificate transparency, passive DNS, public datasets.
 #
 # Overlaps subfinder by design and disagrees with it often, because the two draw
