@@ -11,6 +11,17 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+2.1.1 - 2026-12-04
+------------------
+Fixed
+  - `init` failed with "build failed for dastkit/pytools:local": dnsrecon's master
+    branch (and release 1.7.0) uses `except A, B:` (PEP 758), a syntax error on
+    Python 3.13. The pytools image is now built on python:3.14-slim.
+  - dnsrecon's built-in brute-force wordlist moved (wordlist/ to data/), and the
+    task hardcoded a python3.13 path. The image now links it at
+    /opt/dastkit/subdomains-top1mil.txt, fails the build if it is missing, and
+    `DNSRECON_WORDLIST=builtin` uses that path.
+
 2.1.0 - 2026-12-04
 ------------------
 Added

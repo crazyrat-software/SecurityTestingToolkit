@@ -11,9 +11,9 @@
 #                (project_urls -> github.com/elceef/dnstwist)
 # - mailenum.py : bundled with dastkit (this repo)
 #
-# Upstream dnsrecon requires Python >= 3.12 (the old "<= 3.13 / FancyURLopener"
-# constraint came from the stale PyPI fork and no longer applies).
-FROM python:3.13-slim
+# Upstream dnsrecon master now uses `except A, B:` (PEP 758), which only Python
+# 3.14 accepts, so this image is on 3.14; 3.13 fails to build it.
+FROM python:3.14-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -33,5 +33,14 @@ RUN pip install --no-cache-dir \
 
 # checkdmarc and dnstwist from their authors' official PyPI releases.
 RUN pip install --no-cache-dir checkdmarc dnstwist
+
+# dnsrecon's packaged brute-force list, at a path that survives a change of
+# Python version or of the package's own layout (it moved from wordlist/ to
+# data/). The build fails if the list is not found, rather than shipping an image
+# whose DNSRECON_WORDLIST=builtin silently breaks.
+RUN mkdir -p /opt/dastkit \
+    && ln -s "$(python3 -c 'import dnsrecon,os; print(os.path.join(os.path.dirname(dnsrecon.__file__), "data", "subdomains-top1mil.txt"))')" \
+        /opt/dastkit/subdomains-top1mil.txt \
+    && test -s /opt/dastkit/subdomains-top1mil.txt
 
 COPY mailenum.py /opt/dastkit/mailenum.py

@@ -26,7 +26,7 @@ tool_run() {
       if [ "$wl" = "builtin" ]; then
         docker_run "$name" "$IMAGE_PYTOOLS" "$TMO_DNS" "" "$sdir/$logf" \
           dnsrecon -d "$domain" -t brt \
-          -D /usr/local/lib/python3.13/site-packages/dnsrecon/wordlist/subdomains-top1mil.txt \
+          -D /opt/dastkit/subdomains-top1mil.txt \
           $DNSRECON_EXTRA_ARGS || rc=$?
       else
         case "$wl" in /*) : ;; *) wl="$DK_ROOT/$wl" ;; esac
