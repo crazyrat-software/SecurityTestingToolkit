@@ -1,0 +1,8 @@
+AppSec-Tools (sastkit and dastkit)
+Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
+
+This product is licensed under the Apache License, Version 2.0. See LICENSE.
+
+The bundled scanners are not part of this work. Each is pulled as a published
+container image at run time and remains under its own licence. SAST/NOTICE lists
+the sastkit scanners and flags those that are not free for commercial use.
