@@ -52,3 +52,11 @@ cd DAST && ./bin/dastkit init && ./bin/dastkit doctor
 
 > dastkit sends real traffic. Get **written authorisation** before scanning any
 > target you do not own.
+
+## Licence and author
+
+Apache-2.0, copyright Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>. See
+[`LICENSE`](LICENSE) and [`NOTICE`](NOTICE); each toolkit carries its own copy
+([sastkit](SAST/NOTICE), [dastkit](DAST/NOTICE)) with the licences of the scanners
+it runs. Those scanners are not redistributed here and keep their own licences,
+two of which (Brakeman, Bearer) restrict commercial use in ways described there.

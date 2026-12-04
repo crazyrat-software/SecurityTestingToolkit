@@ -707,3 +707,17 @@ complete evidence trail of what was sent.
 - **Arm64.** The locally-built images are multi-arch; if an upstream publishes
   amd64-only, `DK_PLATFORM=linux/amd64` runs it under emulation instead,
   considerably slower.
+
+## Licence
+
+The orchestration code — everything in this directory — is **Apache-2.0**,
+copyright Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>. See
+[`LICENSE`](LICENSE).
+
+The scanners are not part of this work. dastkit pulls or builds each as a
+container image and runs it, and each keeps its own licence. Most are
+permissive; the exceptions to read are **Nmap** (NPSL: free for internal use,
+but redistributing it inside a proprietary product needs a separate licence) and
+the GPL tools (Nikto, WhatWeb, testssl.sh, swaks, dnsrecon, theHarvester), which
+run as separate programs and do not affect this repository. The full list is in
+[`NOTICE`](NOTICE).

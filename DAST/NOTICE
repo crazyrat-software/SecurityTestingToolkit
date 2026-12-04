@@ -1,0 +1,60 @@
+dastkit
+Copyright 2025 Tomasz Zysko (CrazyRat) <https://crazyrat.ninja>
+
+This product is licensed under the Apache License, Version 2.0. See LICENSE.
+
+---------------------------------------------------------------------------
+Third-party scanners
+---------------------------------------------------------------------------
+
+dastkit contains none of the following. It either pulls a published container
+image or builds one locally from the upstream release or a distribution
+package (see templates/), runs it, and reads its output. Each remains under its
+own licence, which travels with its image:
+
+  OWASP ZAP        Apache-2.0           https://github.com/zaproxy/zaproxy
+  Nuclei           MIT                  https://github.com/projectdiscovery/nuclei
+  Nikto            GPL-2.0              https://github.com/sullo/nikto
+  WhatWeb          GPL-2.0              https://github.com/urbanadventurer/WhatWeb
+  wafw00f          BSD-3-Clause         https://github.com/EnableSecurity/wafw00f
+  Nmap             Nmap Public Source   https://nmap.org/npsl/
+                   License (NPSL)
+  testssl.sh       GPL-2.0              https://github.com/testssl/testssl.sh
+  swaks            GPL-2.0              https://github.com/jetmore/swaks
+  checkdmarc       Apache-2.0           https://github.com/domainaware/checkdmarc
+  dnsrecon         GPL-3.0              https://github.com/darkoperator/dnsrecon
+  subfinder        MIT                  https://github.com/projectdiscovery/subfinder
+  theHarvester     GPL-2.0              https://github.com/laramies/theHarvester
+  dnsx             MIT                  https://github.com/projectdiscovery/dnsx
+  dnstwist         Apache-2.0           https://github.com/elceef/dnstwist
+  OpenSSL (tlspqc) Apache-2.0           https://github.com/openssl/openssl
+
+mailenum and tlspqc are written for this project and are covered by its Apache-2.0
+licence (tlspqc drives the OpenSSL command line; it does not link OpenSSL).
+
+Running dastkit against a target, including a commercial one, does not change
+any of the above: running a tool and reading its output is a use of the tool,
+not a distribution of it. Read these before going further:
+
+  Nmap      The NPSL is GPL-2.0 with extra terms. Using Nmap internally,
+            including in a business, is free. Bundling or redistributing it
+            inside a proprietary product, appliance or hosted service needs a
+            separate licence from Nmap's authors (the "OEM" licence). dastkit
+            builds Nmap on the user's own machine and never ships it.
+
+  GPL/AGPL  Nikto, WhatWeb, testssl.sh, swaks, dnsrecon and theHarvester are
+  tools     GPL. Each runs as a separate program in its own container, and
+            dastkit links against none of them, so their copyleft does not
+            reach this repository. It would reach a derivative that embedded
+            them, and it applies to anyone who publishes an image containing
+            them: the image must come with the corresponding source and licence
+            notices.
+
+The other scanners are permissively licensed. This list was written from the
+projects' published licences and can drift as they change them; check the
+upstream licence of the exact version you ship. The dastkit table in README.md
+is the source of truth for which tools run.
+
+The sample target under examples/vuln-web is deliberately vulnerable and
+contains a minified copy of jQuery 1.4.2 (MIT, https://jquery.org/license/). It
+exists to be scanned and is not part of the toolkit.
