@@ -11,6 +11,16 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+2.1.2 - 2026-12-04
+------------------
+Fixed
+  - report/aggregate.py had drifted from sastkit's copy since 2.1.0 (the tls scope
+    and the WhatWeb recovery existed only here; PMD, Psalm and ShellCheck parsing,
+    Semgrep's own severities, per-tool minimum confidence and --count-raw only
+    there), and the "byte for byte" shared-module test was failing. The two are one
+    file again: the union of both, so each kit now reads the other's tools too.
+    Re-aggregating real scans gives identical findings before and after.
+
 2.1.1 - 2026-12-04
 ------------------
 Fixed

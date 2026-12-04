@@ -11,6 +11,14 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+1.6.1 - 2026-12-04
+------------------
+Fixed
+  - aggregator/aggregate.py had drifted from dastkit's copy (dastkit's tls scope
+    and WhatWeb log recovery were missing here). The two are one file again: the
+    union of both. Nothing changes for a source scan; re-aggregating a real scan
+    gives identical findings before and after.
+
 1.6.0 - 2026-11-28
 ------------------
 Added

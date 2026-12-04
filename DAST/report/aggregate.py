@@ -108,8 +108,8 @@ TOOL_PRECISION = {
     "semgrep": 75, "checkov": 75,
     "bearer": 70, "brakeman": 70, "gitleaks": 70,
     "gosec": 65, "trufflehog": 65,
-    "bandit": 60, "njsscan": 60,
-    "hadolint": 55,
+    "bandit": 60, "njsscan": 60, "shellcheck": 60,
+    "hadolint": 55, "pmd": 50, "psalm": 65,
     # --- dynamic (dastkit) ---
     # Same principle, applied to how much the tool actually observed. Reading a
     # published DNS record or completing a TLS handshake is near-deterministic;
@@ -135,7 +135,7 @@ TOOL_PRECISION = {
 CATEGORY_OF_TOOL = {
     # --- static (sastkit) ---
     "semgrep": "sast", "bearer": "sast", "bandit": "sast", "njsscan": "sast",
-    "gosec": "sast", "brakeman": "sast",
+    "gosec": "sast", "brakeman": "sast", "shellcheck": "sast", "pmd": "sast", "psalm": "sast",
     "trivy": "sca", "grype": "sca", "osv": "sca",
     "gitleaks": "secrets", "trufflehog": "secrets",
     "checkov": "iac", "hadolint": "iac",
@@ -172,6 +172,45 @@ BANDIT_CWE = {
     "B613": 94, "B614": 502,
     "B701": 94, "B702": 80, "B703": 80,
 }
+
+# PMD's SARIF names the rule (HardCodedCryptoKey) and links its documentation but
+# carries no CWE. Mapped from PMD's rule descriptions; only the rules that are
+# weaknesses in the CWE sense, so the style-adjacent ones stay unmapped.
+PMD_CWE = {
+    "HardCodedCryptoKey": 321, "InsecureCryptoIv": 329,
+    "CloseResource": 772, "EmptyCatchBlock": 390,
+    "AvoidUsingHardCodedIP": 547,
+}
+
+# Psalm's SARIF numbers its rules ("244") and puts the issue's name (TaintedSql)
+# in the rule's `name`; no CWE anywhere. Mapped from Psalm's taint issue types.
+# TaintedTextWithQuotes is output reaching an attribute-quoted HTML context, so it
+# is the same weakness as TaintedHtml and lands in the same CWE family.
+PSALM_CWE = {
+    "TaintedSql": 89, "TaintedHtml": 79, "TaintedTextWithQuotes": 79,
+    "TaintedShell": 78, "TaintedFile": 22, "TaintedInclude": 98,
+    "TaintedEval": 95, "TaintedCallable": 94, "TaintedUnserialize": 502,
+    "TaintedSSRF": 918, "TaintedHeader": 113, "TaintedLdap": 90,
+    "TaintedXpath": 643, "TaintedExtract": 621,
+    "TaintedUserSecret": 200, "TaintedSystemSecret": 200,
+}
+
+# ShellCheck's json1 carries an SC code and a message but no CWE. Only the codes
+# where the unquoted or unevaluated expansion is a way into a command line are
+# mapped; the rest (a missing shebang, an unused variable) are not weaknesses in
+# the CWE sense and stay unmapped rather than be given a made-up one. Words that
+# split or glob into extra arguments are argument injection (CWE-88).
+SHELLCHECK_CWE = {
+    2046: 88, 2068: 88, 2086: 88,      # unquoted expansions -> extra arguments
+    2091: 78, 2029: 78,                # executes output / expands on the wrong side of ssh
+    2294: 95,                          # eval over an expanded array
+}
+
+# ShellCheck's own levels. An "error" is mostly a construct that does not parse or
+# does not do what it says, not an exploitable defect, and a warning is usually a
+# robustness note; so none of them reach high. A warning on a code that maps to a
+# CWE (SHELLCHECK_CWE) is the injection-relevant kind and is a medium instead.
+SHELLCHECK_SEV = {"error": "medium", "warning": "low", "info": "info", "style": "info"}
 
 # Bearer, and several others, emit no CWE at all but do use descriptive rule ids
 # ("python_lang_weak_hash_md5") and titles. CWE is the only vocabulary shared
@@ -860,6 +899,14 @@ def parse_sarif(doc, tool):
             rule = rule or {}
             props = {**(rule.get("properties") or {}), **(res.get("properties") or {})}
 
+            if tool == "psalm":
+                # Psalm also reports type-checking notes, which are not findings
+                # here; only what it tags as a security issue is kept. And it
+                # identifies rules by number, so the readable name replaces it.
+                if "security" not in (props.get("tags") or []):
+                    continue
+                rid = rule.get("name") or rid
+
             sev = sev_from_cvss(props.get("security-severity"))
             if sev is None:
                 sev = norm_sev(
@@ -892,6 +939,19 @@ def parse_sarif(doc, tool):
                 mapped = BANDIT_CWE.get(rid.upper())
                 if mapped:
                     cwes.add(f"CWE-{mapped}")
+            if not cwes and tool == "psalm":
+                mapped = PSALM_CWE.get(rid)
+                if mapped:
+                    cwes.add(f"CWE-{mapped}")
+            if not cwes and tool == "pmd":
+                mapped = PMD_CWE.get(rid)
+                if mapped:
+                    cwes.add(f"CWE-{mapped}")
+            # PMD's priority says how important a rule is to its authors, not how
+            # exploitable a hit is, and it maps priorities 1-2 to "error" (high).
+            # It is the least precise tool here; it does not get to claim high.
+            if tool == "pmd" and sev in ("critical", "high"):
+                sev = "medium"
             inferred = False
             if not cwes:
                 cwes = infer_cwe(rid, short, msg)
@@ -1081,6 +1141,35 @@ def parse_osv(doc, tool="osv"):
                     fix=fixed,
                     help_uri=f"https://osv.dev/vulnerability/{vid}" if vid else "",
                 ))
+    return findings
+
+
+def parse_shellcheck(doc, tool="shellcheck"):
+    """ShellCheck's `-f json1`: {"comments": [{file, line, endLine, level, code,
+    message, ...}]}. Plain `-f json` is a bare list of the same objects, which is
+    accepted too."""
+    comments = doc.get("comments") if isinstance(doc, dict) else doc
+    findings = []
+    for c in comments or []:
+        if not isinstance(c, dict):
+            continue
+        code = c.get("code")
+        rid = f"SC{code}" if code else ""
+        msg = str(c.get("message") or "").strip()
+        sline = int(c.get("line") or 0)
+        cwe = SHELLCHECK_CWE.get(code)
+        findings.append(new_finding(
+            tool,
+            rule_id=rid,
+            title=msg[:120] or rid,
+            description=f"{rid}: {msg}" if rid else msg,
+            severity=("medium" if cwe and str(c.get("level") or "").lower() == "warning"
+                      else SHELLCHECK_SEV.get(str(c.get("level") or "").lower(), "low")),
+            file=relpath(c.get("file")),
+            start_line=sline, end_line=int(c.get("endLine") or sline),
+            cwe=[f"CWE-{cwe}"] if cwe else [],
+            help_uri=f"https://www.shellcheck.net/wiki/{rid}" if rid else "",
+        ))
     return findings
 
 
@@ -2676,9 +2765,40 @@ def merge_cluster(cluster):
 SARIF_TOOLS = {
     "semgrep": "semgrep", "bearer": "bearer", "bandit": "bandit",
     "njsscan": "njsscan", "gosec": "gosec", "brakeman": "brakeman",
-    "checkov": "checkov", "hadolint": "hadolint", "gitleaks": "gitleaks",
+    "checkov": "checkov", "hadolint": "hadolint", "pmd": "pmd", "psalm": "psalm", "gitleaks": "gitleaks",
     "gitleaks-history": "gitleaks",
 }
+
+
+# Semgrep's own severities, as the AppSec Platform shows them. The SARIF cannot
+# carry them: it folds critical and error into "error" and info into "note".
+SEMGREP_PLATFORM_SEV = {"critical": "critical", "error": "high", "high": "high",
+                        "warning": "medium", "medium": "medium", "info": "low",
+                        "low": "low"}
+
+
+def apply_semgrep_platform_severity(findings, raw_dir):
+    """Replace the severity of Semgrep findings with the rule's own severity,
+    read from raw/semgrep.json (the same run's JSON output), matched on rule id,
+    file and line. Returns how many findings changed. A run with no semgrep.json,
+    or a finding it does not list, keeps the SARIF-derived severity."""
+    doc = read_json(os.path.join(raw_dir, "semgrep.json"))
+    if not isinstance(doc, dict):
+        return 0
+    sev = {}
+    for r in doc.get("results") or []:
+        s = SEMGREP_PLATFORM_SEV.get(str((r.get("extra") or {}).get("severity") or "").lower())
+        if s:
+            sev[(r.get("check_id"), relpath(r.get("path")), (r.get("start") or {}).get("line"))] = s
+    changed = 0
+    for f in findings:
+        if f.get("tool") != "semgrep":
+            continue
+        s = sev.get((f.get("rule_id"), f.get("file"), f.get("start_line")))
+        if s and s != f["severity"]:
+            f["severity"] = s
+            changed += 1
+    return changed
 
 
 def load_all(raw_dir):
@@ -2719,10 +2839,19 @@ def load_all(raw_dir):
             if doc:
                 findings.extend(parse_osv(doc)); seen_tools.add("osv")
 
+        elif name == "shellcheck.json":
+            doc = read_json(path)
+            if doc:
+                findings.extend(parse_shellcheck(doc)); seen_tools.add("shellcheck")
+
         elif name == "trufflehog.jsonl":
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 findings.extend(parse_trufflehog(fh)); seen_tools.add("trufflehog")
 
+    n = apply_semgrep_platform_severity(findings, raw_dir)
+    if n:
+        print(f"  semgrep: {n} severities taken from the rules' own (Platform) severity",
+              file=sys.stderr)
     return findings, sarif_runs, sorted(seen_tools)
 
 
@@ -5752,6 +5881,22 @@ def risk_config_from_args(args, subject):
             "separate": split(args.risk_separate_packages)}
 
 
+def parse_tool_min_confidence(spec):
+    """'semgrep=40,hadolint=60' -> {'semgrep': 40, 'hadolint': 60}. Bad pairs are
+    reported and ignored, so a typo costs one override, not the whole scan."""
+    out = {}
+    for pair in re.split(r"[,\s]+", (spec or "").strip()):
+        if not pair:
+            continue
+        name, _, val = pair.partition("=")
+        name = name.strip().lower()
+        if name and val.strip().isdigit():
+            out[name] = int(val)
+        else:
+            warn(f"ignoring malformed per-tool min-confidence {pair!r} (expected tool=N)")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Aggregate sastkit or dastkit tool output into one report set")
@@ -5760,6 +5905,11 @@ def main():
                     choices=["none"] + SEVERITIES, help="exit 2 at or above this severity")
     ap.add_argument("--min-confidence", type=int, default=0,
                     help="drop single-source findings scoring below this")
+    ap.add_argument("--tool-min-confidence", default="",
+                    help="per-tool overrides of --min-confidence for findings only "
+                         "that tool reported, as tool=N pairs separated by commas "
+                         "or spaces (e.g. semgrep=40,hadolint=60); 0 keeps all of "
+                         "that tool's findings")
     ap.add_argument("--severities", default="all",
                     help="report only these severities (comma or space separated, "
                          "or 'all'); --fail-on still sees every finding")
@@ -5806,7 +5956,18 @@ def main():
                     help="library families with fewer findings share one 'other libraries' risk")
     ap.add_argument("--risk-separate-packages", default="",
                     help="comma-separated library families or packages that always get a risk of their own")
+    ap.add_argument("--count-raw", default="",
+                    help="print '<tool> <count>' lines for the raw findings in this "
+                         "directory (before correlation or filtering) and exit; used "
+                         "for the live per-tool status during a scan")
     args = ap.parse_args()
+    if args.count_raw:
+        counts = defaultdict(int)
+        for f in load_all(args.count_raw)[0]:
+            counts[f["tool"]] += 1
+        for t, n in sorted(counts.items()):
+            print(t, n)
+        return 0
     try:
         reported = parse_severities(args.severities)
         risk_cfg = risk_config_from_args(args, "")
@@ -5862,10 +6023,22 @@ def main():
     results = [merge_cluster(c) for c in clusters]
     dedupe_ids(results)
 
-    if args.min_confidence > 0:
+    tool_min = parse_tool_min_confidence(args.tool_min_confidence)
+    if args.min_confidence > 0 or tool_min:
         before = len(results)
-        results = [r for r in results
-                   if r["corroboration"] >= 2 or r["confidence"] >= args.min_confidence]
+
+        def _keep(r):
+            # Corroborated findings are never filtered. A single-source finding
+            # is held to its tool's own threshold when one is set, else the
+            # global one.
+            if r["corroboration"] >= 2:
+                return True
+            tools = r.get("tools") or []
+            floor = tool_min.get(tools[0], args.min_confidence) if len(tools) == 1 \
+                else args.min_confidence
+            return floor <= 0 or r["confidence"] >= floor
+
+        results = [r for r in results if _keep(r)]
         if before != len(results):
             print(f"  suppressed {before - len(results)} low-confidence single-source findings",
                   file=sys.stderr)
