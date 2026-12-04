@@ -1,6 +1,7 @@
-# Scan results — one directory per scanned repository
-SAST/reports/
-DAST/reports/
+# Scan results — one directory per scanned repository. No trailing slash on
+# purpose: reports can also be a symlink, and "reports/" does not match one.
+SAST/reports
+DAST/reports
 logs/
 workspace/
 

@@ -11,6 +11,13 @@ To release: edit VERSION, add an entry at the top of this file.
 Newest first.
 
 
+1.6.2 - 2026-12-04
+------------------
+Fixed
+  - reports can no longer be committed, whether it is a directory or a symlink.
+    .gitignore listed "reports/", which does not match a symlink, so one had been
+    committed by mistake. It now lists "reports" with no trailing slash.
+
 1.6.1 - 2026-12-04
 ------------------
 Fixed
