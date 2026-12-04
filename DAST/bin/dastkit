@@ -10,6 +10,7 @@
 #   web    http/https/api     ZAP + Nuclei + Nikto + WhatWeb + wafw00f
 #   email  smtp/imap/pop3     Nmap NSE + testssl.sh + mailenum + swaks + checkdmarc
 #   dns    records/subdomains dnsrecon + subfinder + theHarvester + Nmap + dnsx + dnstwist
+#   tls    tls/post-quantum   tlspqc (OpenSSL 3.5 probe: PQC key exchange, protocols, certificate)
 #
 # Every tool is one file in tools/, declaring its metadata and a tool_run
 # function; nothing in this script knows any tool by name. The report is built
@@ -95,7 +96,7 @@ apply_env_overrides() {
 load_config() {
   [ -f "$CFG/dastkit.conf" ] && . "$CFG/dastkit.conf"
   local f
-  for f in "$CFG"/web/*.conf "$CFG"/email/*.conf "$CFG"/dns/*.conf; do
+  for f in "$CFG"/web/*.conf "$CFG"/email/*.conf "$CFG"/dns/*.conf "$CFG"/tls/*.conf; do
     [ -f "$f" ] && . "$f"
   done
   # Loaded last so it wins: `bin/dastkit pin` writes image digests here, and
@@ -110,6 +111,7 @@ load_config() {
   : "${IMAGE_PYTOOLS:=dastkit/pytools:local}"
   : "${IMAGE_THEHARVESTER:=dastkit/theharvester:local}"
   : "${IMAGE_WEBSCAN:=dastkit/webscan:local}"
+  : "${IMAGE_TLSPROBE:=dastkit/tlsprobe:local}"
   : "${IMAGE_DNSX:=projectdiscovery/dnsx:latest}"
   : "${IMAGE_REPORT:=dastkit/report:local}"
   : "${IMAGE_TRIAGE:=dastkit/triage:local}"
@@ -205,6 +207,10 @@ load_config() {
   : "${WHATWEB_EXTRA_ARGS:=}"
   : "${TMO_WAFW00F:=300}"
   : "${WAFW00F_EXTRA_ARGS:=}"
+  # --- added tls tools ---
+  : "${TMO_TLSPQC:=600}"
+  : "${TLSPQC_HANDSHAKE_TIMEOUT:=10}"  # seconds per handshake (about 16 per endpoint)
+  : "${TLSPQC_EXTRA_PORTS:=}"          # "port" or "port:smtp|imap|pop3" list
   # --- added dns tools ---
   : "${TMO_DNSX:=300}"
   : "${DNSX_RATELIMIT:=50}"      # dns requests/second (throttle)
@@ -261,7 +267,7 @@ require_images_all() {
   local img missing=""
   for img in "$IMAGE_ZAP" "$IMAGE_NUCLEI" "$IMAGE_SUBFINDER" \
              "$IMAGE_NMAP" "$IMAGE_TESTSSL" "$IMAGE_PYTOOLS" "$IMAGE_THEHARVESTER" \
-             "$IMAGE_WEBSCAN" "$IMAGE_DNSX" "$IMAGE_REPORT"; do
+             "$IMAGE_WEBSCAN" "$IMAGE_TLSPROBE" "$IMAGE_DNSX" "$IMAGE_REPORT"; do
     docker image inspect "$img" >/dev/null 2>&1 || missing="$missing $img"
   done
   [ -n "$missing" ] && die "missing container image(s):$missing
@@ -353,7 +359,7 @@ validate_scope() { # raw scope string -> sets SCOPE_NORM
   for p in ${sp[@]+"${sp[@]}"}; do
     p="$(printf '%s' "$p" | tr -d ' ' | tr 'A-Z' 'a-z')"
     case "$p" in
-      web|email|dns) : ;;
+      web|email|dns|tls) : ;;
       *) return 1 ;;
     esac
     case ",$out," in *",$p,"*) : ;; *) out="${out:+$out,}$p" ;; esac
@@ -594,6 +600,38 @@ mail_targets_for() { # sdir host -> "scheme://host:port" lines for open mail por
   done
 }
 
+# tls_targets_for sdir host -> "port starttls" lines, one per TLS-speaking port
+# that is open. The starttls column is "-" for implicit TLS (https, smtps,
+# imaps, pops) and names the protocol for a port that upgrades in-band, so
+# every line has two fields and `read` cannot shift one into the other.
+tls_targets_for() {
+  local sdir="$1" host="$2"
+  local xml="$sdir/raw/nmap-probe-$host.xml"
+  local p e
+  {
+    if [ -f "$xml" ]; then
+      for p in $(open_ports "$xml"); do
+        case "$p" in
+          443|8443|465|993|995) echo "$p -" ;;
+          25)  echo "$p smtp" ;;
+          143) echo "$p imap" ;;
+          110) echo "$p pop3" ;;
+        esac
+      done
+    else
+      # No port map (the probe failed): the one port nearly every target has.
+      echo "443 -"
+    fi
+    for e in $TLSPQC_EXTRA_PORTS; do
+      case "${e%%:*}" in ''|*[!0-9]*) continue ;; esac
+      case "$e" in
+        *:*) echo "${e%%:*} ${e#*:}" ;;
+        *)   echo "$e -" ;;
+      esac
+    done
+  } | awk '!seen[$1]++'
+}
+
 any_email_port() {
   [ -n "$(mail_targets_for "$1" "$2")" ]
 }
@@ -627,7 +665,7 @@ load_tool_meta() {
 # either of those was selected and not otherwise.
 scope_selected() { # tool_scope scan_scope
   case "$1" in
-    probe) case ",$2," in *,web,*|*,email,*) return 0 ;; *) return 1 ;; esac ;;
+    probe) case ",$2," in *,web,*|*,email,*|*,tls,*) return 0 ;; *) return 1 ;; esac ;;
     *)     case ",$2," in *",$1,"*) return 0 ;; *) return 1 ;; esac ;;
   esac
 }
@@ -1289,6 +1327,7 @@ prompt_scope() {
   echo "  [1] web    http/https/api     tools: ZAP + Nuclei + Nikto + WhatWeb + wafw00f" >&2
   echo "  [2] email  smtp/imap/pop3     tools: Nmap NSE + testssl.sh + mailenum + swaks + checkdmarc" >&2
   echo "  [3] dns    records/subdomains tools: dnsrecon + subfinder + theHarvester + Nmap + dnsx + dnstwist" >&2
+  echo "  [4] tls    tls/post-quantum   tools: tlspqc (OpenSSL 3.5: PQC key exchange, protocols, certificate)" >&2
   printf 'Your choice (e.g. "1,2" or "web,email"): ' >&2
   local ans out="" n
   read -r ans || ans=""
@@ -1302,6 +1341,7 @@ prompt_scope() {
         1|web)   out="${out:+$out,}web" ;;
         2|email) out="${out:+$out,}email" ;;
         3|dns)   out="${out:+$out,}dns" ;;
+        4|tls)   out="${out:+$out,}tls" ;;
         '') : ;;
         *) warn "unknown scope part: $p (ignored)" ;;
       esac
@@ -1315,19 +1355,20 @@ prompt_scope() {
 cmd_init() {
   require_docker
   log "creating folder structure ..."
-  mkdir -p "$CFG/web" "$CFG/email" "$CFG/dns" \
+  mkdir -p "$CFG/web" "$CFG/email" "$CFG/dns" "$CFG/tls" \
            "$TPL_DIR/nmap" "$TPL_DIR/testssl" "$TPL_DIR/pytools" "$TPL_DIR/theharvester" \
-           "$TPL_DIR/webscan" \
+           "$TPL_DIR/webscan" "$TPL_DIR/tlsprobe" \
            "$REPORTS_DIR" "$LOGS_DIR"
   load_config
   local ctx img dockerfile context lbl
-  for ctx in nmap testssl pytools theharvester webscan report; do
+  for ctx in nmap testssl pytools theharvester webscan tlsprobe report; do
     case "$ctx" in
       nmap)         img="$IMAGE_NMAP" ;;
       testssl)      img="$IMAGE_TESTSSL" ;;
       pytools)      img="$IMAGE_PYTOOLS" ;;
       theharvester) img="$IMAGE_THEHARVESTER" ;;
       webscan)      img="$IMAGE_WEBSCAN" ;;
+      tlsprobe)     img="$IMAGE_TLSPROBE" ;;
       report)       img="$IMAGE_REPORT" ;;
     esac
     # The aggregator is built from report/, because its Dockerfile lives beside
@@ -1385,6 +1426,8 @@ verify_tools() {
   printf '  %-30s %s\n' "$IMAGE_WEBSCAN" "${out:-?}"
   out="$(docker run --rm "$IMAGE_PYTOOLS" sh -c "checkdmarc --version 2>&1 | head -n1; dnstwist --version 2>&1 | head -n1" 2>/dev/null | tr '\n' ' ')"
   printf '  %-30s %s\n' "pytools (checkdmarc/dnstwist)" "${out:-?}"
+  out="$(docker run --rm --entrypoint openssl "$IMAGE_TLSPROBE" version 2>/dev/null | head -n1)"
+  printf '  %-30s %s\n' "$IMAGE_TLSPROBE" "${out:-?}"
   out="$(docker run --rm "$IMAGE_DNSX" -version 2>&1 | grep -i 'Current Version' | head -n1)"
   printf '  %-30s %s\n' "$IMAGE_DNSX" "${out:-?}"
   out="$(docker run --rm "$IMAGE_NUCLEI" -version 2>&1 | grep -i 'Engine Version' | head -n1)"
@@ -1426,7 +1469,7 @@ cmd_scan() {
     esac
     shift
   done
-  [ -n "$target" ] || die "usage: $0 scan <IP|domain> [--scope web,email,dns] [--hosts \"h1 h2\"] [--domain d] [--api-spec spec.json] [--auto] [--throttle] [--severity list] [--triage] [--claude-review]"
+  [ -n "$target" ] || die "usage: $0 scan <IP|domain> [--scope web,email,dns,tls] [--hosts \"h1 h2\"] [--domain d] [--api-spec spec.json] [--auto] [--throttle] [--severity list] [--triage] [--claude-review]"
   validate_target "$target" || die "invalid target: $target (expected an IP address or domain)"
   require_docker
   # Flags outrank the config files, so anything set on the command line is
@@ -1464,13 +1507,13 @@ cmd_scan() {
 
   if [ -z "$scope" ]; then
     if [ $auto -eq 1 ]; then
-      scope="web,email,dns"
+      scope="web,email,dns,tls"
       log "non-interactive (--auto): using default scope: $scope"
     else
       scope="$(prompt_scope)"
     fi
   fi
-  validate_scope "$scope" || die "invalid scope: $scope (expected a subset of: web,email,dns)"
+  validate_scope "$scope" || die "invalid scope: $scope (expected a subset of: web,email,dns,tls)"
   scope="$SCOPE_NORM"
 
   local hosts="$target"
@@ -1777,7 +1820,7 @@ cmd_clean() {
 
 cmd_config() {
   local f
-  for f in "$CFG/dastkit.conf" "$CFG"/web/*.conf "$CFG"/email/*.conf "$CFG"/dns/*.conf; do
+  for f in "$CFG/dastkit.conf" "$CFG"/web/*.conf "$CFG"/email/*.conf "$CFG"/dns/*.conf "$CFG"/tls/*.conf; do
     [ -f "$f" ] || continue
     echo ""
     printf '%s== %s ==%s\n' "$C_B" "$f" "$C_N"
@@ -1816,7 +1859,7 @@ cmd_doctor() {
   local var img
   for var in IMAGE_ZAP IMAGE_NUCLEI IMAGE_SUBFINDER IMAGE_DNSX \
              IMAGE_NMAP IMAGE_TESTSSL IMAGE_PYTOOLS IMAGE_THEHARVESTER \
-             IMAGE_WEBSCAN IMAGE_REPORT; do
+             IMAGE_WEBSCAN IMAGE_TLSPROBE IMAGE_REPORT; do
     eval "img=\$$var"
     if docker image inspect "$img" >/dev/null 2>&1; then
       ok "$img"
@@ -2127,7 +2170,7 @@ Usage:
   $0 help                     this help
 
 scan options:
-  --scope web,email,dns     scope groups (default: interactive prompt)
+  --scope web,email,dns,tls scope groups (default: interactive prompt)
   --hosts "h1 h2 ..."       extra hosts to include (e.g. from recon)
   --domain example.com      domain for DNS tests (for IP targets / widened scope)
   --api-spec openapi.json   optional OpenAPI spec for a targeted ZAP API scan
@@ -2152,6 +2195,7 @@ Scope groups (each covered by several independent tools, correlated in the repor
   web    http/https/api     ZAP + Nuclei + Nikto + WhatWeb + wafw00f
   email  smtp/imap/pop3     Nmap NSE + testssl.sh + mailenum + swaks + checkdmarc
   dns    records/subdomains dnsrecon + subfinder + theHarvester + Nmap + dnsx + dnstwist
+  tls    tls/post-quantum   tlspqc: PQC key exchange (ML-KEM), protocols, certificate
 
 Folder layout (everything lives here):
   bin/        this script - the only executable, same place as sastkit's

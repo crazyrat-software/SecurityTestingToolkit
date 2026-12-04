@@ -156,7 +156,7 @@ CHECK_SCHEMA = {
                     "host": {"type": "string"},
                     "url": {"type": "string"},
                     "severity": {"enum": SEVERITIES},
-                    "category": {"enum": ["web", "email", "dns", "recon"]},
+                    "category": {"enum": ["web", "email", "dns", "tls", "recon"]},
                     "cwe": {"type": "string"},
                     "evidence": {"type": "string"},
                     "reasoning": {"type": "string"},

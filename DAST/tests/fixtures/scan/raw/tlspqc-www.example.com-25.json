@@ -1,0 +1,98 @@
+{
+  "tool": "tlsprobe",
+  "host": "www.example.com",
+  "port": 25,
+  "starttls": "smtp",
+  "openssl": "OpenSSL 3.5.10 1 Dec 2026 (Library: OpenSSL 3.5.10 1 Dec 2026)",
+  "reachable": true,
+  "tls": true,
+  "default": {
+    "protocol": "TLSv1.3",
+    "cipher": "TLS_AES_256_GCM_SHA384",
+    "group": "X25519",
+    "temp_key": "X25519, 253 bits",
+    "signature": "ecdsa_secp256r1_sha256"
+  },
+  "protocols": [
+    {
+      "name": "TLSv1.0",
+      "supported": true,
+      "cipher": "ECDHE-RSA-AES256-SHA"
+    },
+    {
+      "name": "TLSv1.1",
+      "supported": true,
+      "cipher": "ECDHE-RSA-AES256-SHA"
+    },
+    {
+      "name": "TLSv1.2",
+      "supported": true,
+      "cipher": "ECDHE-ECDSA-AES256-GCM-SHA384"
+    },
+    {
+      "name": "TLSv1.3",
+      "supported": true,
+      "cipher": "TLS_AES_256_GCM_SHA384"
+    }
+  ],
+  "groups": [
+    {
+      "name": "X25519MLKEM768",
+      "kind": "hybrid",
+      "accepted": false
+    },
+    {
+      "name": "SecP256r1MLKEM768",
+      "kind": "hybrid",
+      "accepted": false
+    },
+    {
+      "name": "SecP384r1MLKEM1024",
+      "kind": "hybrid",
+      "accepted": false
+    },
+    {
+      "name": "MLKEM768",
+      "kind": "pure",
+      "accepted": false
+    },
+    {
+      "name": "MLKEM1024",
+      "kind": "pure",
+      "accepted": false
+    },
+    {
+      "name": "MLKEM512",
+      "kind": "pure",
+      "accepted": false
+    },
+    {
+      "name": "X25519",
+      "kind": "classical",
+      "accepted": true
+    },
+    {
+      "name": "secp256r1",
+      "kind": "classical",
+      "accepted": true
+    },
+    {
+      "name": "secp384r1",
+      "kind": "classical",
+      "accepted": false
+    }
+  ],
+  "certificate": {
+    "subject": "CN=mail.example.com",
+    "issuer": "CN=mail.example.com",
+    "key_type": "EC",
+    "key_bits": null,
+    "curve": "prime256v1",
+    "signature_algorithm": "ecdsa-with-SHA256",
+    "post_quantum": false,
+    "not_before": "Dec  4 08:21:37 2026 GMT",
+    "not_after": "Jan  1 00:00:00 2099 GMT",
+    "verification": "18 (self-signed certificate)"
+  },
+  "errors": []
+}

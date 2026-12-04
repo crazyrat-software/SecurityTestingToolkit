@@ -67,9 +67,20 @@ assert_eq "$expected" "$count" "one dnsrecon task per type in DNSRECON_TYPES"
 assert_contains "$out" "	dnsrecon	example.com	30-dnsrecon.sh	axfr	" \
   "the record type is carried in the task's args column"
 
+suite "a tls scan plans the probe and the post-quantum probe, once per host"
+out="$(plan tls "a.example.com b.example.com" example.com)"
+assert_eq "probe tlspqc " "$(printf '%s\n' "$out" | tools_in)" \
+  "the probe and tlspqc, and no web, email or dns tool"
+assert_eq "2" "$(printf '%s\n' "$out" | awk -F'\t' '$4=="tlspqc"' | wc -l | tr -d ' ')" \
+  "tlspqc is planned once per host"
+assert_contains "$out" "	tls	tlspqc	" "and is filed under the tls scope"
+assert_not_contains "$(plan web a.example.com example.com)" "tlspqc" \
+  "a web-only scan does not plan it"
+
 suite "the probe is planned for web and email, and never for dns alone"
 assert_contains "$(plan web a.example.com example.com)" "	probe	" "web plans the probe"
 assert_contains "$(plan email a.example.com example.com)" "	probe	" "email plans the probe"
+assert_contains "$(plan tls a.example.com example.com)" "	probe	" "tls plans the probe"
 assert_not_contains "$(plan dns a.example.com example.com)" "	probe	" \
   "dns alone does not, because it needs no port map"
 
@@ -78,6 +89,10 @@ out="$(plan web,email,dns a.example.com example.com)"
 for tool in zap nuclei nikto whatweb wafw00f nmap-mail testssl mailenum swaks \
             checkdmarc dnsrecon subfinder theharvester nmap-dns dnsx dnstwist probe; do
   assert_contains "$out" "	$tool	" "web,email,dns plans $tool"
+done
+out="$(plan web,email,dns,tls a.example.com example.com)"
+for tool in zap testssl dnsrecon tlspqc probe; do
+  assert_contains "$out" "	$tool	" "web,email,dns,tls plans $tool"
 done
 
 suite "recon plans only the passive tools"
@@ -125,6 +140,19 @@ assert_not_contains "$urls" ":25" "a mail port is not offered to the web tools"
 mails="$(mail_targets_for "$TMP/probe" h.example.com | tr '\n' ' ')"
 assert_contains "$mails" "smtp://h.example.com:25" "25 becomes an smtp target"
 assert_not_contains "$mails" ":443" "and a web port is not offered to the mail tools"
+
+suite "tls_targets_for names every open TLS port and how it starts TLS"
+tls="$(TLSPQC_EXTRA_PORTS="" tls_targets_for "$TMP/probe" h.example.com | tr '\n' ',')"
+assert_eq "25 smtp,443 -,8443 -," "$tls" \
+  "443 and 8443 are implicit TLS, 25 is STARTTLS, and plain 80 is not offered"
+tls="$(TLSPQC_EXTRA_PORTS="587:smtp 4433 443 abc" tls_targets_for "$TMP/probe" h.example.com | tr '\n' ',')"
+assert_contains "$tls" "587 smtp" "an extra port can name its STARTTLS protocol"
+assert_contains "$tls" "4433 -" "or default to implicit TLS"
+assert_eq "1" "$(printf '%s' "$tls" | tr ',' '\n' | grep -c '^443 ')" \
+  "a port that is both open and listed is audited once"
+assert_not_contains "$tls" "abc" "and a non-numeric entry is ignored"
+assert_eq "443 -" "$(TLSPQC_EXTRA_PORTS="" tls_targets_for "$TMP/empty" unprobed.example.com)" \
+  "with no probe output the fallback is 443, not nothing"
 
 suite "a host with no probe output still gets a web target"
 mkdir -p "$TMP/empty/raw"

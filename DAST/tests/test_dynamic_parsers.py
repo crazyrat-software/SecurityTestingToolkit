@@ -15,7 +15,7 @@ from conftest import by_tool
 
 def test_every_tool_in_the_fixture_produced_findings(loaded):
     _scan, _findings, seen = loaded
-    for tool in ("zap", "nuclei", "nikto", "whatweb", "wafw00f", "nmap",
+    for tool in ("zap", "nuclei", "nikto", "whatweb", "wafw00f", "nmap", "tlspqc",
                  "testssl.sh", "mailenum", "swaks", "checkdmarc",
                  "dnsrecon", "subfinder", "theHarvester", "dnsx", "dnstwist",
                  "reverse"):
@@ -26,7 +26,7 @@ def test_the_scan_state_is_read(loaded):
     scan, _findings, _seen = loaded
     assert scan.meta["TARGET"] == "www.example.com"
     assert scan.domain == "example.com"
-    assert len(scan.tasks) == 18
+    assert len(scan.tasks) == 19
     assert scan.tasks[0]["tool"] == "probe"
     assert scan.tasks[0]["reports_as"] == "nmap"
 
@@ -39,7 +39,7 @@ def test_every_finding_carries_the_shared_schema(loaded):
         for key in required:
             assert key in f, f"{f['tool']} produced a finding without {key}"
         assert f["severity"] in ("critical", "high", "medium", "low", "info")
-        assert f["category"] in ("web", "email", "dns", "recon", "probe")
+        assert f["category"] in ("web", "email", "dns", "tls", "recon", "probe")
 
 
 # ---------------------------------------------------------------------------
@@ -157,6 +157,103 @@ def test_testssl_keeps_its_own_grading_and_drops_the_rest(loaded):
     assert next(f for f in hits if f["rule_id"] == "ROBOT")["cve"] == ["CVE-2017-13099"]
 
 
+# ---------------------------------------------------------------------------
+# tls
+# ---------------------------------------------------------------------------
+
+def _tlspqc(ag, tmp_path, **changes):
+    """Parse a probe document built from the 443 fixture with `changes` applied."""
+    import json
+    from conftest import FIXTURE_SCAN
+    doc = json.loads((FIXTURE_SCAN / "raw" / "tlspqc-www.example.com-443.json").read_text())
+    doc.update(changes)
+    raw = tmp_path / "raw"
+    raw.mkdir(exist_ok=True)
+    path = raw / "tlspqc-x-443.json"
+    path.write_text(json.dumps(doc))
+    (raw / "_manifest.json").write_text('{"kit": "dastkit"}')
+    scan = ag.DynamicScan(str(tmp_path))
+    return {f["rule_id"]: f for f in scan.parse_tlspqc(str(path))}
+
+
+def test_tlspqc_reports_a_server_that_negotiates_post_quantum(loaded):
+    _scan, findings, _seen = loaded
+    hits = {f["rule_id"]: f for f in by_tool(findings, "tlspqc") if f["url"].endswith(":443")}
+    pq = hits["pqc-kex-supported"]
+    assert pq["severity"] == "info", "good news is recorded, not alarmed about"
+    assert pq["category"] == "tls"
+    assert "X25519MLKEM768" in pq["title"]
+    assert "pqc-kex-absent" not in hits and "legacy-protocols" not in hits
+    # A classical certificate is expected today and must not be raised as a defect.
+    assert hits["cert-classical"]["severity"] == "info"
+    assert "TLSv1.3" in " ".join(hits["tls-summary"]["evidence"])
+
+
+def test_tlspqc_flags_a_server_with_no_post_quantum_and_old_protocols(loaded):
+    _scan, findings, _seen = loaded
+    hits = {f["rule_id"]: f for f in by_tool(findings, "tlspqc") if f["url"].endswith(":25")}
+    assert hits["pqc-kex-absent"]["severity"] == "low"
+    assert "harvest now" in hits["pqc-kex-absent"]["description"]
+    assert "X25519MLKEM768" in hits["pqc-kex-absent"]["remediation"]
+    legacy = hits["legacy-protocols"]
+    assert legacy["severity"] == "medium"
+    assert "TLSv1.0" in legacy["title"] and "TLSv1.1" in legacy["title"]
+    assert legacy["cwe"] == ["CWE-327"]
+    assert "STARTTLS smtp" in hits["tls-summary"]["title"]
+
+
+def test_tlspqc_without_tls13_says_post_quantum_is_impossible(ag, tmp_path):
+    protocols = [{"name": n, "supported": n == "TLSv1.2", "cipher": ""}
+                 for n in ("TLSv1.0", "TLSv1.1", "TLSv1.2", "TLSv1.3")]
+    got = _tlspqc(ag, tmp_path, protocols=protocols,
+                  groups=[{"name": "X25519MLKEM768", "kind": "hybrid", "accepted": False}])
+    assert got["tls13-absent"]["severity"] == "low"
+    assert "pqc-kex-absent" not in got, "one finding for one cause"
+
+
+def test_tlspqc_notices_a_hybrid_group_the_server_does_not_prefer(ag, tmp_path):
+    default = {"protocol": "TLSv1.3", "cipher": "TLS_AES_256_GCM_SHA384",
+               "group": "X25519", "temp_key": "", "signature": ""}
+    got = _tlspqc(ag, tmp_path, default=default)
+    assert got["pqc-kex-not-preferred"]["severity"] == "low"
+    assert "pqc-kex-supported" not in got
+
+
+def test_tlspqc_certificate_checks(ag, tmp_path):
+    import json
+    from conftest import FIXTURE_SCAN
+    base = json.loads((FIXTURE_SCAN / "raw" / "tlspqc-www.example.com-443.json").read_text())["certificate"]
+    got = _tlspqc(ag, tmp_path, certificate=dict(base, not_after="Jan  1 00:00:00 2020 GMT"))
+    assert got["cert-expired"]["severity"] == "high"
+    got = _tlspqc(ag, tmp_path, certificate=dict(base, key_bits=1024))
+    assert got["cert-weak-key"]["severity"] == "high"
+    got = _tlspqc(ag, tmp_path, certificate=dict(base, signature_algorithm="sha1WithRSAEncryption"))
+    assert got["cert-weak-signature"]["severity"] == "medium"
+    got = _tlspqc(ag, tmp_path, certificate=dict(base, verification="18 (self-signed certificate)"))
+    assert got["cert-untrusted"]["severity"] == "low"
+    got = _tlspqc(ag, tmp_path, certificate=dict(base, key_type="ML-DSA-65", key_bits=None,
+                                                 signature_algorithm="ML-DSA-65", post_quantum=True))
+    assert got["cert-pq"]["severity"] == "info"
+    assert "cert-classical" not in got
+    assert "cert-expired" not in _tlspqc(ag, tmp_path), "the fixture certificate is valid"
+
+
+def test_tlspqc_reports_an_endpoint_that_never_answered_tls(ag, tmp_path):
+    got = _tlspqc(ag, tmp_path, tls=False, default=None, protocols=[], groups=[],
+                  certificate={}, errors=["no TLS handshake: wrong version number"])
+    assert list(got) == ["tls-no-handshake"]
+    assert got["tls-no-handshake"]["severity"] == "info"
+    assert "wrong version number" in got["tls-no-handshake"]["evidence"][0]
+
+
+def test_tls_findings_link_only_to_trusted_sources(loaded, ag):
+    _scan, findings, _seen = loaded
+    from urllib.parse import urlparse
+    for f in by_tool(findings, "tlspqc"):
+        for ref in f["refs"]:
+            assert urlparse(ref).hostname in ag.TRUSTED_HOSTS, ref
+
+
 def test_nmap_nse_output_is_read_for_the_answers_that_matter(loaded):
     _scan, findings, _seen = loaded
     hits = by_tool(findings, "nmap")
@@ -269,7 +366,7 @@ def test_dnstwist_reports_only_registered_lookalikes(loaded):
 
 @pytest.mark.parametrize("name", [
     "nuclei-x.jsonl", "zap-x.json", "nikto-x.json", "whatweb-x.json",
-    "wafw00f-x.json", "testssl-x.json", "mailenum-x.json", "swaks-x-25.txt",
+    "wafw00f-x.json", "testssl-x.json", "tlspqc-x-443.json", "mailenum-x.json", "swaks-x-25.txt",
     "checkdmarc-x.json", "nmap-probe-x.xml", "subfinder-x.json",
     "theharvester-x.json", "dnsrecon-std-x.txt", "dnsx-x.jsonl",
     "reverse-x.txt",

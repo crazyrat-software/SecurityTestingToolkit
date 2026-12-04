@@ -2,9 +2,10 @@
 
 A DAST toolkit driven from macOS or Linux, executed entirely in containers.
 
-Fifteen open-source tools are run against a *live* target — a host, a domain or
-an API — across three scope groups (web, email, DNS). Every group is covered by
-at least two independent tools, findings that describe the same defect at the
+Twenty tools are run against a *live* target — a host, a domain or an API —
+across four scope groups (web, email, DNS, and TLS / post-quantum). The web,
+email and DNS groups are each covered by at least two independent tools, findings
+that describe the same defect at the
 same place are **correlated across tools** and scored by how many of them agree,
 and the result is a report set built by the same module sastkit uses: an
 interactive HTML report, a paginated printable edition, SARIF, JSON and a
@@ -65,6 +66,7 @@ overlap:
 | [Nmap NSE](https://nmap.org/nsedoc/) (dns) | `nmap-dns` | dns | per domain | A third, independent opinion on AXFR, recursion and SRV records |
 | [dnsx](https://github.com/projectdiscovery/dnsx) | `dnsx` | dns | per domain | Fast, rate-limited validation of the record set |
 | [dnstwist](https://github.com/elceef/dnstwist) | `dnstwist` | dns | per domain | Registered look-alike domains — the infrastructure phishing runs from |
+| tlspqc (bundled, OpenSSL 3.5) | `tlspqc` | tls | per host | Whether the key exchange is **post-quantum** (hybrid ML-KEM such as X25519MLKEM768), plus TLS versions and certificate, on every TLS port — https, smtps/imaps/pops and STARTTLS mail |
 | reverse DNS | `reverse` | dns | address, no domain | A PTR lookup, so "dns scope, IP target" is not an empty section |
 
 Every one of them is open source and free for commercial use. `./bin/dastkit
@@ -125,7 +127,7 @@ further, the shipped configuration does not.
 That is the whole normal workflow. It is interactive by design, and walks
 through four decisions:
 
-1. **Scope.** Which of `web`, `email`, `dns` to run (several allowed).
+1. **Scope.** Which of `web`, `email`, `dns`, `tls` to run (several allowed).
 2. **Recon.** For a domain target, it offers to run passive discovery first
    (subfinder + theHarvester + dnsrecon) and shows what it found.
 3. **Widening.** If recon found subdomains, whether to pull them into the scan.
@@ -138,8 +140,9 @@ nothing.
 Non-interactive, for a scheduled run:
 
 ```bash
-./bin/dastkit scan example.com --auto                     # scope=web,email,dns, no recon
+./bin/dastkit scan example.com --auto                     # scope=web,email,dns,tls, no recon
 ./bin/dastkit scan example.com --scope web,email
+./bin/dastkit scan example.com --scope tls                # TLS / post-quantum check only
 ./bin/dastkit scan 203.0.113.10 --scope web,dns --domain example.com
 ./bin/dastkit scan api.example.com --scope web --api-spec openapi.json
 ./bin/dastkit scan example.com --hosts "www.example.com mail.example.com"
@@ -332,7 +335,7 @@ score and does not replace one; where both exist, both are shown.
 Tool precision is declared in two places — `tools/NN-<id>.sh` and
 `report/aggregate.py` — and a test fails if they disagree, because a silent
 mismatch mis-scores every one of that tool's findings for ever. The values run
-from **checkdmarc and testssl.sh at 90**, which observe rather than infer, down
+from **checkdmarc, testssl.sh and tlspqc at 90**, which observe rather than infer, down
 to **Nikto at 45**, whose corpus is a decade of paths that used to exist
 somewhere.
 
@@ -464,6 +467,9 @@ own declared scope and gate decide whether and how often it appears:
    `https://host:8443/`, TLS first so the canonical origin survives the
    `MAX_WEB_TARGETS` cap) and mail service targets (`smtp://`, `imaps://`,
    `pops://`). Only ports whose state is actually `open` count.
+   For the `tls` scope the same probe is read differently: 443, 8443, 465, 993 and
+   995 are TLS from the first byte, while 25, 143 and 110 are audited after
+   STARTTLS. Ports outside those lists (587, 4433, …) go in `TLSPQC_EXTRA_PORTS`.
 3. **Skip what does not apply.** A host with no open mail port marks the email
    tasks `skipped`, not `failed`, and the report distinguishes the two.
 4. **Per-domain tasks run once.** `checkdmarc` and the DNS group are domain-level
@@ -485,7 +491,7 @@ One file in `tools/`, named `NN-<id>.sh`, declaring the metadata block and a
 tool_id="example"          # unique; what the operator sees in the plan
 tool_name="Example"        # human name
 tool_reports_as="example"  # the name its findings arrive under in the report
-tool_scope="web"           # probe | web | email | dns
+tool_scope="web"           # probe | web | email | dns | tls
 tool_gate="host"           # host | domain | nodomain | apispec
 tool_image="$IMAGE_WEBSCAN"
 tool_precision=70          # must match report/aggregate.py
@@ -505,7 +511,7 @@ believes, and the tool has to appear in the table above.
 
 Everything is in `config/`, as plain `KEY="value"` bash. `config/dastkit.conf`
 holds the global settings; each tool has its own annotated file under
-`config/web/`, `config/email/` or `config/dns/`. They are read at the start of
+`config/web/`, `config/email/`, `config/dns/` or `config/tls/`. They are read at the start of
 every command, and `./bin/dastkit config` prints all of them with their comments.
 Precedence, lowest to highest: `config/dastkit.conf` → the per-tool files →
 `config/images.lock` (written by `pin`) → environment → CLI flags.
@@ -530,6 +536,8 @@ The settings you will actually reach for:
 | `NIKTO_PAUSE`, `NIKTO_MAXTIME` | `web/nikto.conf` | **Throttle** and hard cap per host |
 | `WHATWEB_AGGRESSION`, `WHATWEB_WAIT` | `web/whatweb.conf` | `1` stealthy (default), `3` aggressive; **throttle** delay between requests |
 | `USERENUM_WORDLIST` | `email/userenum.conf` | Candidate usernames for mail enumeration |
+| `TLSPQC_EXTRA_PORTS` | `tls/tlspqc.conf` | TLS ports to audit beyond the ones nmap found open, e.g. `587:smtp 4433` |
+| `TLSPQC_HANDSHAKE_TIMEOUT` | `tls/tlspqc.conf` | Seconds per handshake (about 16 per port); lower it for a target that drops packets |
 | `DNSRECON_TYPES` | `dns/dnsrecon.conf` | Which record types get a task each |
 | `DNSRECON_WORDLIST` | `dns/dnsrecon.conf` | Subdomain brute list, or `builtin` for the packaged top-1M |
 | `DNSX_RATELIMIT` | `dns/dnsx.conf` | **Throttle** — DNS queries per second |
@@ -680,6 +688,15 @@ complete evidence trail of what was sent.
   with `no address found for host`, while every other tool scans it normally.
   Scan such a target by address, or point Nuclei at the right resolver with
   `NUCLEI_EXTRA_ARGS`. This is why `selftest` scans its target by address.
+- **tlspqc sees what an OpenSSL 3.5 client sees.** It tests the groups that
+  build knows (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`,
+  `MLKEM512/768/1024`); the pre-standard `X25519Kyber768Draft00` is not among them,
+  and a server that only speaks it is reported as having no post-quantum key
+  exchange. OpenSSL 3.5 cannot offer ML-DSA in the TLS handshake, so post-quantum
+  *authentication* is judged from the certificate alone, and is reported at
+  `info` because no public CA issues such certificates yet. Post-quantum key
+  exchange protects against recording today and decrypting later; a classical
+  certificate does not have that exposure.
 - **Correlation is heuristic.** Two tools describing one defect in very different
   language, with no shared CWE, stay separate.
 - **DNS coverage needs a domain.** An IP target with `dns` scope gets a reverse

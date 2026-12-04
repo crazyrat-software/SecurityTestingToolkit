@@ -86,7 +86,7 @@ def test_the_summary_describes_the_target_not_a_repository(run):
     assert summary["kit"] == "dastkit"
     assert summary["subject"] == "www.example.com"
     assert summary["subject_label"] == "Target"
-    assert summary["scope"] == "web,email,dns"
+    assert summary["scope"] == "web,email,dns,tls"
     # The historical key is kept so that anything reading either kit's output
     # keeps working.
     assert summary["repository"] == summary["subject"]

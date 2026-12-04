@@ -29,7 +29,7 @@ def test_the_static_parsers_are_still_here(ag, name):
 
 @pytest.mark.parametrize("name", [
     "parse_nuclei", "parse_zap", "parse_nikto", "parse_whatweb", "parse_wafw00f",
-    "parse_testssl", "parse_mailenum", "parse_swaks", "parse_checkdmarc",
+    "parse_testssl", "parse_tlspqc", "parse_mailenum", "parse_swaks", "parse_checkdmarc",
     "parse_nmap", "parse_subfinder", "parse_theharvester", "parse_dnsrecon",
     "parse_dnsx", "parse_dnstwist", "parse_reverse",
 ])

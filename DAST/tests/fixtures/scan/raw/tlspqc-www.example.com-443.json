@@ -1,0 +1,98 @@
+{
+  "tool": "tlsprobe",
+  "host": "www.example.com",
+  "port": 443,
+  "starttls": "",
+  "openssl": "OpenSSL 3.5.10 1 Dec 2026 (Library: OpenSSL 3.5.10 1 Dec 2026)",
+  "reachable": true,
+  "tls": true,
+  "default": {
+    "protocol": "TLSv1.3",
+    "cipher": "TLS_AES_256_GCM_SHA384",
+    "group": "X25519MLKEM768",
+    "temp_key": "",
+    "signature": "rsa_pss_rsae_sha256"
+  },
+  "protocols": [
+    {
+      "name": "TLSv1.0",
+      "supported": false,
+      "cipher": ""
+    },
+    {
+      "name": "TLSv1.1",
+      "supported": false,
+      "cipher": ""
+    },
+    {
+      "name": "TLSv1.2",
+      "supported": true,
+      "cipher": "ECDHE-RSA-AES256-GCM-SHA384"
+    },
+    {
+      "name": "TLSv1.3",
+      "supported": true,
+      "cipher": "TLS_AES_256_GCM_SHA384"
+    }
+  ],
+  "groups": [
+    {
+      "name": "X25519MLKEM768",
+      "kind": "hybrid",
+      "accepted": true
+    },
+    {
+      "name": "SecP256r1MLKEM768",
+      "kind": "hybrid",
+      "accepted": false
+    },
+    {
+      "name": "SecP384r1MLKEM1024",
+      "kind": "hybrid",
+      "accepted": false
+    },
+    {
+      "name": "MLKEM768",
+      "kind": "pure",
+      "accepted": false
+    },
+    {
+      "name": "MLKEM1024",
+      "kind": "pure",
+      "accepted": false
+    },
+    {
+      "name": "MLKEM512",
+      "kind": "pure",
+      "accepted": false
+    },
+    {
+      "name": "X25519",
+      "kind": "classical",
+      "accepted": true
+    },
+    {
+      "name": "secp256r1",
+      "kind": "classical",
+      "accepted": true
+    },
+    {
+      "name": "secp384r1",
+      "kind": "classical",
+      "accepted": false
+    }
+  ],
+  "certificate": {
+    "subject": "CN=www.example.com",
+    "issuer": "CN=Example CA",
+    "key_type": "RSA",
+    "key_bits": 2048,
+    "curve": "",
+    "signature_algorithm": "sha256WithRSAEncryption",
+    "post_quantum": false,
+    "not_before": "Jan  1 00:00:00 2025 GMT",
+    "not_after": "Jan  1 00:00:00 2099 GMT",
+    "verification": "0 (ok)"
+  },
+  "errors": []
+}

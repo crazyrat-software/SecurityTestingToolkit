@@ -38,6 +38,7 @@ suite "validate_scope"
 validate_scope "web" && assert_eq "web" "$SCOPE_NORM" "one group normalises to itself"
 validate_scope "WEB, dns" && assert_eq "web,dns" "$SCOPE_NORM" "case and spaces are cleaned"
 validate_scope "web,web,email" && assert_eq "web,email" "$SCOPE_NORM" "duplicates collapse"
+validate_scope "TLS,web" && assert_eq "tls,web" "$SCOPE_NORM" "tls is a scope group"
 assert_fails "an unknown group is refused"        -- validate_scope "web,ftp"
 assert_fails "and so is an empty scope"           -- validate_scope ""
 
@@ -46,6 +47,7 @@ assert_ok    "web runs when web is in scope"      -- scope_selected web "web,dns
 assert_fails "and not when it is not"             -- scope_selected web "dns"
 assert_ok    "the probe runs for web"             -- scope_selected probe "web"
 assert_ok    "the probe runs for email"           -- scope_selected probe "email"
+assert_ok    "the probe runs for tls"             -- scope_selected probe "tls"
 assert_fails "but not for dns alone"              -- scope_selected probe "dns"
 # "webmail" must not match "web": the check is on whole groups, not substrings.
 assert_fails "a longer group name is not a match" -- scope_selected web "webmail"

@@ -16,3 +16,4 @@ t015	done	dns	dnsx	example.com	34-dnsx.sh		raw/dnsx-example.com.log	dnsx
 t016	done	dns	dnstwist	example.com	35-dnstwist.sh		raw/dnstwist-example.com.log	dnstwist
 t017	skipped	web	zap-api	www.example.com	15-zap-api.sh		raw/zap-api-www.example.com.log	zap
 t018	done	dns	nmap-dns	example.com	33-nmap-dns.sh		raw/nmap-dns-example.com.log	nmap
+t019	done	tls	tlspqc	www.example.com	40-tlspqc.sh		raw/tlspqc-www.example.com.log	tlspqc

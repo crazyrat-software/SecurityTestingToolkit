@@ -17,8 +17,8 @@ files="$(tool_files)"
 n="$(printf '%s\n' "$files" | grep -c .)"
 
 suite "the registry is populated"
-[ "$n" -ge 19 ] && _t_pass "$n tool files found" \
-  || _t_fail "at least 19 tool files" "found $n"
+[ "$n" -ge 20 ] && _t_pass "$n tool files found" \
+  || _t_fail "at least 20 tool files" "found $n"
 
 suite "every tool declares a complete metadata block"
 ids=""
@@ -56,7 +56,7 @@ for f in $files; do
   base="$(basename "$f")"
   load_tool_meta "$f"
   case "$tool_scope" in
-    probe|web|email|dns) _t_pass "$base declares a known scope" ;;
+    probe|web|email|dns|tls) _t_pass "$base declares a known scope" ;;
     *) _t_fail "$base declares a known scope" "got: $tool_scope" ;;
   esac
   case "$tool_gate" in

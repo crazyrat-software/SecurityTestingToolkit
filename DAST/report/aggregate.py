@@ -57,13 +57,13 @@ SEV_BASE = {"critical": 45, "high": 35, "medium": 22, "low": 12, "info": 5}
 # every finding, and it is what the report's type filter, the correlator's
 # bucketing and the guidance fallback all key on.
 STATIC_CATEGORIES = ("sast", "sca", "secrets", "iac")
-DYNAMIC_CATEGORIES = ("web", "email", "dns", "recon", "probe")
+DYNAMIC_CATEGORIES = ("web", "email", "dns", "tls", "recon", "probe")
 
 CATEGORY_LABEL = {
     "sast": "Code (SAST)", "sca": "Dependencies (SCA)",
     "secrets": "Secrets", "iac": "Infrastructure as code",
     "web": "Web (http/https/api)", "email": "Email (smtp/imap/pop3)",
-    "dns": "DNS", "recon": "Recon", "probe": "Probe",
+    "dns": "DNS", "tls": "TLS / post-quantum", "recon": "Recon", "probe": "Probe",
 }
 
 # Per-kit wording. The two toolkits produce the same document; only the name of
@@ -115,7 +115,7 @@ TOOL_PRECISION = {
     # matching a response against a signature list is weaker; and a scanner
     # whose corpus is a decade of paths that used to exist somewhere is the
     # noisiest thing in either kit.
-    "checkdmarc": 90, "testssl.sh": 90,
+    "checkdmarc": 90, "testssl.sh": 90, "tlspqc": 90,
     "nmap": 85, "dnsx": 85, "swaks": 85,
     "zap": 80, "subfinder": 80, "dnsrecon": 80,
     "nuclei": 75,
@@ -142,6 +142,7 @@ CATEGORY_OF_TOOL = {
     "whatweb": "web", "wafw00f": "web",
     "testssl.sh": "email", "mailenum": "email", "swaks": "email",
     "checkdmarc": "email",
+    "tlspqc": "tls",
     "dnsrecon": "dns", "subfinder": "dns", "theHarvester": "dns",
     "dnsx": "dns", "dnstwist": "dns", "reverse": "dns",
     "nmap": "probe",
@@ -260,6 +261,9 @@ TRUSTED_HOSTS = (
     # way cve.org is for a CVE, so the IETF datatracker joins the list rather
     # than these findings being sent to a second-hand summary of the RFC.
     "datatracker.ietf.org",
+    # Likewise the post-quantum standards: FIPS 203 (ML-KEM) is the definition
+    # of the algorithm the tls findings are about, not a commentary on it.
+    "csrc.nist.gov",
 )
 
 # The RFCs that define mail and DNS posture. A fixed table, like the rest: the
@@ -271,6 +275,11 @@ RFC_MTASTS = ("RFC 8461 — SMTP MTA Strict Transport Security", _RFC(8461))
 RFC_TLSRPT = ("RFC 8460 — SMTP TLS Reporting", _RFC(8460))
 RFC_DNSSEC = ("RFC 4033 — DNS Security Introduction", _RFC(4033))
 RFC_STARTTLS = ("RFC 3207 — SMTP over TLS", _RFC(3207))
+RFC_TLS13 = ("RFC 8446 — TLS 1.3", _RFC(8446))
+RFC_TLS_LEGACY = ("RFC 8996 — Deprecating TLS 1.0 and TLS 1.1", _RFC(8996))
+FIPS_203 = ("NIST FIPS 203 — ML-KEM", "https://csrc.nist.gov/pubs/fips/203/final")
+TLS_HYBRID_MLKEM = ("IETF draft — ECDHE-MLKEM hybrid key exchange for TLS 1.3",
+                    "https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/")
 
 # Remediation guidance by weakness class. Matched in order, first hit wins, so
 # the more specific families come before the general ones — CWE-532 (secrets in
@@ -389,6 +398,7 @@ CATEGORY_GUIDANCE = {
     "email": [("OWASP — transport layer security", _OWASP("Transport_Layer_Security")),
               RFC_DMARC],
     "dns": [RFC_DNSSEC],
+    "tls": [FIPS_203, TLS_HYBRID_MLKEM, RFC_TLS13],
     # A port that answered and a subdomain that resolved are observations, not
     # defects. Nothing generic is worth linking; the CWE and identifier links
     # still attach when a parser supplied one.
@@ -1564,6 +1574,226 @@ class DynamicScan:
                         result.get("id") or result.get("result", ""))))
         return out
 
+    # -- tls ---------------------------------------------------------------
+    @staticmethod
+    def _tls_expiry(text):
+        """Days until a certificate's notAfter, or None when it cannot be read."""
+        try:
+            end = _dt.datetime.strptime(str(text).strip(), "%b %d %H:%M:%S %Y %Z")
+        except ValueError:
+            return None
+        now = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None)
+        return (end - now).days
+
+    def parse_tlspqc(self, path):
+        """tlsprobe's JSON: one document per TLS port, every fact observed."""
+        doc = self._json(path)
+        if not isinstance(doc, dict):
+            return []
+        host = doc.get("host", "")
+        port = doc.get("port", "")
+        where = ("%s:%s" % (host, port)) if port else host
+        mode = doc.get("starttls") or ""
+        service = "%s%s" % (port, " (STARTTLS %s)" % mode if mode else "")
+
+        def finding(severity, title, rule, **kw):
+            kw.setdefault("refs", [])
+            return dyn_finding("tlspqc", "tls", severity, title, host, url=where,
+                               rule_id=rule, **kw)
+
+        if not doc.get("tls"):
+            return [finding(
+                "info", "TLS handshake did not complete", "tls-no-handshake",
+                description="The port was reported open but no TLS session could be "
+                            "established on %s, so nothing about its TLS or "
+                            "post-quantum posture could be observed." % service,
+                evidence=doc.get("errors") or ["no answer"])]
+
+        out = []
+        default = doc.get("default") or {}
+        protocols = {p.get("name"): p for p in doc.get("protocols", []) or []}
+        supported = [n for n, p in protocols.items() if p.get("supported")]
+        accepted = {}
+        for g in doc.get("groups", []) or []:
+            if g.get("accepted"):
+                accepted.setdefault(g.get("kind"), []).append(g.get("name"))
+        hybrid, pure = accepted.get("hybrid", []), accepted.get("pure", [])
+        pq = hybrid + pure
+        chosen = default.get("group") or ""
+        chosen_pq = chosen in pq
+
+        # -- the question this tool exists for: is the key exchange quantum-safe
+        if "TLSv1.3" not in supported:
+            out.append(finding(
+                "low", "TLS 1.3 not supported: post-quantum key exchange impossible",
+                "tls13-absent",
+                description="Post-quantum key exchange (ML-KEM) is defined only for "
+                            "TLS 1.3. This endpoint does not negotiate it, so every "
+                            "session on %s relies on classical key exchange alone and "
+                            "recorded traffic could be decrypted by a future quantum "
+                            "computer (harvest now, decrypt later)." % service,
+                evidence=["Protocols supported: %s" % (", ".join(supported) or "none")],
+                remediation="Enable TLS 1.3, then a hybrid ML-KEM group such as "
+                            "X25519MLKEM768 (OpenSSL 3.5+, BoringSSL, Go 1.24+, or a "
+                            "CDN/load balancer that offers it).",
+                refs=[FIPS_203[1], RFC_TLS13[1]]))
+        elif not pq:
+            out.append(finding(
+                "low", "No post-quantum key exchange offered",
+                "pqc-kex-absent",
+                description="TLS 1.3 is supported, but none of the hybrid or pure "
+                            "ML-KEM groups (X25519MLKEM768, SecP256r1MLKEM768, "
+                            "SecP384r1MLKEM1024, MLKEM768/1024) was accepted on %s. "
+                            "Sessions use classical key exchange only (negotiated: %s), "
+                            "so traffic recorded today could be decrypted by a future "
+                            "quantum computer (harvest now, decrypt later)."
+                            % (service, chosen or "unknown"),
+                evidence=["Accepted groups: %s" % (
+                    ", ".join(accepted.get("classical", [])) or "none"),
+                    "Negotiated by a client offering every group: %s" % (chosen or "?")],
+                remediation="Enable a hybrid post-quantum group, preferred first, e.g. "
+                            "X25519MLKEM768:X25519 (nginx/Apache with OpenSSL 3.5+, "
+                            "Go 1.24+, or the CDN's post-quantum setting). Keep the "
+                            "classical group as a fallback for older clients.",
+                refs=[FIPS_203[1], TLS_HYBRID_MLKEM[1]]))
+        elif not chosen_pq:
+            out.append(finding(
+                "low", "Post-quantum key exchange supported but not preferred",
+                "pqc-kex-not-preferred",
+                description="The server accepts %s on %s but, given a client that "
+                            "offers everything, chose the classical group %s. Clients "
+                            "that list a classical group first never get post-quantum "
+                            "protection." % (", ".join(pq), service, chosen or "?"),
+                evidence=["Accepted post-quantum groups: %s" % ", ".join(pq),
+                          "Negotiated: %s" % (chosen or "?")],
+                remediation="Put the hybrid ML-KEM group first in the server's group "
+                            "preference list (for nginx: ssl_ecdh_curve "
+                            "X25519MLKEM768:X25519) or enable server-side group "
+                            "preference.",
+                refs=[TLS_HYBRID_MLKEM[1]]))
+        else:
+            out.append(finding(
+                "info", "Post-quantum key exchange in use: %s" % chosen,
+                "pqc-kex-supported",
+                description="The server negotiates a post-quantum key exchange on %s "
+                            "when the client offers one, so sessions from such clients "
+                            "are protected against harvest-now-decrypt-later." % service,
+                evidence=["Negotiated: %s" % chosen,
+                          "Accepted post-quantum groups: %s" % ", ".join(pq),
+                          "Accepted classical groups: %s" % (
+                              ", ".join(accepted.get("classical", [])) or "none")],
+                refs=[FIPS_203[1], TLS_HYBRID_MLKEM[1]]))
+        if pure and not hybrid:
+            out.append(finding(
+                "info", "Pure ML-KEM accepted without a hybrid group",
+                "pqc-kex-pure-only",
+                description="Only standalone ML-KEM groups are accepted. Browsers and "
+                            "most libraries offer the hybrid X25519MLKEM768, so they "
+                            "would fall back to classical key exchange.",
+                evidence=["Accepted: %s" % ", ".join(pure)],
+                refs=[TLS_HYBRID_MLKEM[1]]))
+
+        # -- protocol hygiene
+        legacy = [n for n in ("TLSv1.0", "TLSv1.1") if n in supported]
+        if legacy:
+            out.append(finding(
+                "medium", "Deprecated TLS versions enabled: %s" % ", ".join(legacy),
+                "legacy-protocols", cwe=["CWE-327"],
+                description="TLS 1.0 and 1.1 were deprecated by RFC 8996 and lack "
+                            "modern AEAD ciphers and forward-secrecy guarantees. "
+                            "%s accepted a handshake on %s." % (", ".join(legacy), service),
+                evidence=["%s: %s" % (n, protocols[n].get("cipher") or "negotiated")
+                          for n in legacy],
+                remediation="Disable TLS 1.0 and 1.1; allow TLS 1.2 and 1.3 only.",
+                refs=[RFC_TLS_LEGACY[1]]))
+
+        # -- certificate
+        cert = doc.get("certificate") or {}
+        if cert:
+            ktype = cert.get("key_type") or ""
+            kdesc = ktype + (" %s-bit" % cert["key_bits"] if cert.get("key_bits")
+                             else " %s" % cert["curve"] if cert.get("curve") else "")
+            sigalg = cert.get("signature_algorithm") or ""
+            evidence = ["Subject: %s" % cert.get("subject", ""),
+                        "Issuer: %s" % cert.get("issuer", ""),
+                        "Key: %s" % kdesc, "Signature: %s" % sigalg,
+                        "Valid until: %s" % cert.get("not_after", "?")]
+            if cert.get("post_quantum"):
+                out.append(finding(
+                    "info", "Post-quantum certificate: %s" % kdesc, "cert-pq",
+                    description="The server certificate itself uses a post-quantum "
+                                "signature algorithm.", evidence=evidence))
+            else:
+                out.append(finding(
+                    "info", "Certificate is classical (%s), not quantum-safe" % kdesc,
+                    "cert-classical",
+                    description="The certificate key and signature (%s, %s) can be "
+                                "forged by a sufficiently large quantum computer. This "
+                                "is expected today: post-quantum certificates are not "
+                                "yet issued by public CAs, and authentication is only "
+                                "at risk once such a computer exists, unlike the key "
+                                "exchange, which is at risk from recording now."
+                                % (kdesc, sigalg),
+                    evidence=evidence,
+                    remediation="No action needed yet. Plan for crypto-agility: keep "
+                                "certificate lifetimes short and automate renewal so "
+                                "that post-quantum certificates can be rolled out "
+                                "when CAs offer them."))
+            bits = cert.get("key_bits")
+            if bits and ktype.upper() == "RSA" and bits < 2048:
+                out.append(finding(
+                    "high", "Weak certificate key: RSA %s-bit" % bits, "cert-weak-key",
+                    cwe=["CWE-326"],
+                    description="An RSA key under 2048 bits can be factored with "
+                                "modest resources.", evidence=evidence,
+                    remediation="Reissue the certificate with an RSA key of at "
+                                "least 2048 bits, or an ECDSA P-256 key."))
+            if re.search(r"(?i)sha-?1|md5|md2", sigalg):
+                out.append(finding(
+                    "medium", "Certificate signed with a weak hash: %s" % sigalg,
+                    "cert-weak-signature", cwe=["CWE-328"],
+                    description="SHA-1 and MD5 signatures can be forged by collision "
+                                "attacks.", evidence=evidence,
+                    remediation="Reissue the certificate signed with SHA-256 or "
+                                "stronger."))
+            days = self._tls_expiry(cert.get("not_after"))
+            if days is not None and days < 0:
+                out.append(finding(
+                    "high", "Certificate expired %d days ago" % -days, "cert-expired",
+                    cwe=["CWE-298"], evidence=evidence,
+                    description="Clients will refuse or warn on this certificate.",
+                    remediation="Renew the certificate and automate renewal."))
+            elif days is not None and days < 30:
+                out.append(finding(
+                    "low", "Certificate expires in %d days" % days, "cert-expiring",
+                    evidence=evidence,
+                    description="The certificate is close to its notAfter date.",
+                    remediation="Renew the certificate and automate renewal."))
+            verify = cert.get("verification") or ""
+            if verify and not re.match(r"(?i)(ok|0 \(ok\))", verify):
+                out.append(finding(
+                    "low", "Certificate not trusted: %s" % _trunc(verify, 120),
+                    "cert-untrusted", cwe=["CWE-295"],
+                    description="OpenSSL's default trust store did not accept the "
+                                "certificate chain (hostname is not checked).",
+                    evidence=evidence + ["Verification: %s" % verify],
+                    remediation="Serve a certificate chain issued by a public CA, "
+                                "including the intermediates."))
+
+        # -- always: the observed facts, so a reader need not re-run the probe
+        out.append(finding(
+            "info", "TLS summary for %s" % service, "tls-summary",
+            description="What the endpoint negotiated with an OpenSSL client: "
+                        "versions, the cipher suite and the key-exchange group.",
+            evidence=["Protocols: %s" % (", ".join(supported) or "none"),
+                      "Default session: %s, %s, group %s" % (
+                          default.get("protocol", "?"), default.get("cipher", "?"),
+                          chosen or "n/a"),
+                      "Hybrid ML-KEM groups: %s" % (", ".join(hybrid) or "none"),
+                      "Pure ML-KEM groups: %s" % (", ".join(pure) or "none"),
+                      "Probe: %s" % (doc.get("openssl") or "openssl")]))
+        return out
+
     def parse_mailenum(self, path):
         doc = self._json(path)
         if not isinstance(doc, dict):
@@ -2037,6 +2267,7 @@ DYNAMIC_PARSERS = [
     ("whatweb-*.json", "parse_whatweb"),
     ("wafw00f-*.json", "parse_wafw00f"),
     ("testssl-*.json", "parse_testssl"),
+    ("tlspqc-*.json", "parse_tlspqc"),
     ("mailenum-*.json", "parse_mailenum"),
     ("swaks-*.txt", "parse_swaks"),
     ("checkdmarc-*.json", "parse_checkdmarc"),
